@@ -4,9 +4,17 @@ A **Bellman Backup** is a method of reasoning backward from the outcome someone 
 
 In this exercise you do one on your own project, and the result is a set of proposed adaptations to the methodology documents and the project instructions in this folder. Nothing changes until you accept it.
 
+## Reading the references inside the reused documents
+
+The documents in `methodology/` and `methodology-guide/` were written for a larger setup. Here, “this page” refers to the [repository README](../README.md).
+
+- "this folder" means `methodology/` plus `methodology-guide/`, and "`README.md`" means this page.
+- A bare file name such as `your-first-bellman-backup.md` or `executive-semantic-methodology.md` means the file of that name in `methodology-guide/` or `methodology/`. "Section N" of the methodology means the numbered heading in `methodology/executive-semantic-methodology.md`.
+- "Founder" and "engineering" in those prompts are role names: read them as you, and whoever or whatever does the work. "Binding" labels a requirement or limit that is non-negotiable.
+
 ## How to run it
 
-1. Open the AI environment you use for planning. Give it the files in this folder (see `README.md`).
+1. Open the AI environment you use for planning. Give it the files in this folder (see Reading the references above).
 2. Copy everything between the two lines marked PROMPT below into the conversation.
 3. Answer its questions about your own project. It should ask one at a time.
 4. At the end it shows you proposed adaptations and unresolved decisions. You decide what to keep. Edit your own copies of the files; this exercise writes nothing to your repository on its own.
