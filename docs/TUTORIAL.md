@@ -1,5 +1,7 @@
 # First useful LDL cycle (experimental)
 
+This is a guided first cycle. It grants no authority to create work, release either checkpoint or merge. For an account of a completed change on an earlier candidate, read [the trial](../IN-ACTION.md). Check [installation and operational readiness](INSTALL.md) first.
+
 Use a repository and a small task you are authorized to change. Installing LDL does not authorize a consumer trial, creating an Issue/PR elsewhere, or merging anything. This tutorial stops at both founder checkpoints and approves or merges nothing. First read `.ldl/CONSUMER.md` and the matching sections of `.ldl/PROCEDURES.md`.
 
 **0. Make LDL operational (once, before anything else).** Installing changes files on one branch; a new session starts from the repository's default branch and sees only what is there. The install is finished only when its pull request is merged into the default branch. Then, from a fresh checkout or clone of the default branch, run `node .ldl/ldl.mjs verify --route session` and read `operational`: you want `operational: YES`. `NO` or `UNKNOWN` names the one step left. Do not prepare an Issue, and do not give "Please work on #N", before that: the first consumer trial recorded exactly that failure (work done in a session that had never loaded LDL, so no release, review or closure was recorded).

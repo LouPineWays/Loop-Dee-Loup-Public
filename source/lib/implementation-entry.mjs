@@ -206,7 +206,7 @@ export function operation(payload, ctx = {}) {
     if (c === 'gh' && sub === 'issue' && args[0] === 'create' && args.length === 5 &&
         args[1] === '--title' && args[2] && !args[2].startsWith('-') &&
         ['--body', '--body-file'].includes(args[3]) && args[4] && !args[4].startsWith('-')) return { kind: 'maintenance' };
-    // Issue #381 (Meatless recovery): REST Issue creation is intake. `gh issue create` is GraphQL, which Claude Code sessions cannot call (HTTP 403), so the REST form is the only create route
+    // Issue #381 (consumer recovery): REST Issue creation is intake. `gh issue create` is GraphQL, which Claude Code sessions cannot call (HTTP 403), so the REST form is the only create route
     // there. Exactly `gh api repos/<this repo>/issues [-X POST]` with literal `-f title=` and optional `-f body=`, or `--input FILE` holding exactly {title[, body]} strings: no labels, assignees,
     // milestone, `@file` field or other repository. It conveys no execution authority (the same status as `gh issue create` above).
     if (c === 'gh' && sub === 'api' && restIssueCreate(args, ctx)) return { kind: 'maintenance' };
@@ -273,7 +273,7 @@ export function establishedCode(io, cwd, root, files, { cdRoot = false, payloadC
   }
   return { ok: true };
 }
-// Issue #381 (Meatless, 2026-12-12): a fresh install leaves LDL's own files untracked until the first commit, and that commit waits for identified work, so a whole-project run (`npm test`, `go test ./...`) would
+// Issue #381 (consumer install, 2026-12-12): a fresh install leaves LDL's own files untracked until the first commit, and that commit waits for identified work, so a whole-project run (`npm test`, `go test ./...`) would
 // be held by the very files the authorized installation wrote. An untracked file is installer-owned, and so not authored code, only if the install manifest lists it with its recorded sha256 and the bytes still
 // match; the manifest, the two instruction files and the hook settings (whose hook commands must all be ones the manifest recorded) are the installer's non-hash outputs. Anything else untracked still holds.
 const INSTALLER_DOCS = new Set(['.ldl/manifest.json', 'CLAUDE.md', 'AGENTS.md']);

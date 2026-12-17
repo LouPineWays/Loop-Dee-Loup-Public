@@ -1,76 +1,307 @@
+[**Get Started**](#get-started) · [**Documentation**](#documentation) · [**See it in Action**](#see-it-in-action)
+
 # Loop-Dee-Loup
+
+**Build more. Spend Less.**
+
+An opinionated, open-source methodology for engineering with AI.
+
+Loop-Dee-Loup (*loop dee loo*, or LDL in a hurry) is about getting AI to build what you actually want, rather than what it thinks you want, while saving you time and tokens.
+
+Use it in an AI conversation, adapt it to your own projects, or try the experimental engineering tools in this repository.
+
+You don't have to adopt the whole thing. Take what works for you. Leave what doesn't.
+
+## Why I built it
+
+AI can write code quickly, and make junk just as fast.
+
+Long coding-agent sessions get more and more expensive with every step. The context keeps growing and growing, and every bit weighs the agent down. Think of it as needing to read your entire library every time you want to write a page.
+
+Sometimes it 'saves' tokens by throwing the context in a trash compactor, mangling what it thinks it should remember, and running with a misunderstanding of a misunderstanding of a misunderstanding.
+
+Review can become its own little tennis match: find a problem, fix it, ask again, “You missed a spot,” repeat until you can't stand to look at your clean-ish code.
+
+I built LDL to make the agent just FULLY (I'm being nice) do it, already. But I was taking on something bigger than wrangling context.
+
+How do you get AI to understand what you want it to do, figure out how to do it, do it, make sure it did it, and do it right next time without turning you into a techno babysitter?
+
+Loop-Dee-Loup is my answer. It could be yours, too.
+
+## Who this is for
+
+LDL is for people who want:
+
+- More verified work from their AI subscriptions.
+- Less time babysitting agents and repeating instructions.
+- AI that builds what they want.
+- Fresh sessions without lost progress.
+- Independent review instead of taking an agent's word for it.
+- Tools and knowledge they can reuse across projects.
+- An engineering methodology they can make their own.
+
+If you're looking for a magic prompt that guarantees perfect code or makes all your decisions for you, this isn't it. No one's found that Holy Grail of vibe-coding.
+
+## What has actually been proven?
+
+LDL came out of real software development, and I use it in my own projects.
+
+WordBurner was my first LDL dogfooding project. LDL itself is also developed using LDL.
+
+I'm even using it to make YouTube videos about LDL. Yes, it's all very circular. You might even say it's a Loop-Dee-Loup.
+
+I currently use LDL in two private engineering projects. Internal versions have been used with both Codex and Claude Code.
+
+Here's some of what we've actually done:
+
+- Taken real engineering work through planning, implementation, review and integration.
+- Had separate AI reviewers catch defects and had engineering correct them before integration.
+- Continued engineering work across fresh sessions using recorded plans, decisions and verification evidence.
+- Turned recurring engineering problems into reusable tools, procedures and checks.
+
+Separate AI evaluators have also exercised the methodology, and a release candidate has completed a bounded engineering lifecycle across three fresh Claude Code sessions.
+
+But something working for me doesn't prove it'll work for everybody else.
+
+The public tooling is experimental. My experience with internal versions does not establish compatibility with every coding agent or with every environment.
+
+Here's what hasn't been established:
+
+- General compatibility across all coding agents.
+- Perfectly reliable autonomous execution across sessions.
+- Quantified savings in time or tokens.
+- That anyone benefits from or even likes it (except me, of course!)
+
+Independent AI review helps, but two models can share the same blind spots.
+
+Read [EVIDENCE.md](EVIDENCE.md) for what we've tested and [SUPPORT.md](SUPPORT.md) for compatibility and limitations.
+
+I would rather tell you what I haven't proven than have you discover it the hard way.
+
+## Start at the end
+
+Suppose you ask an AI to build a feature.
+
+Yes, it will build *A* feature. Will it be what you want? Go ahead, roll the dice, if you're feeling lucky, and try not to crap out.
+
+LDL starts with the desired outcome and works backward.
+
+I call this a **Bellman Backup**, from Richard Bellman's principle of optimality.
+
+Yes, I know it's a mathematical formula, not a qualitative methodology, you pedant. I'm borrowing the cool idea to make a point.
+
+Rather than asking what we should do next, we ask what we want when we're done.
+
+Then we work backward step by step until we get to where we are and what we can do right now.
+
+If it gets more twisted than a pretzel, time for another Bellman Backup to straighten it out.
+
+We weigh each step by what it contributes to the whole journey. Sometimes taking a step sideways keeps you from having to take twenty steps backward.
+
+Sometimes the best solution is to write new software.
+
+Sometimes it's to use software you already have.
+
+Sometimes it's to leave it alone, for God's sake.
+
+You can spend a few minutes figuring out what you want instead of spending a whole afternoon walking off a cliff and climbing back up to start all over again.
+
+## Engineering with AI
+
+LDL organizes engineering into seven nested disciplines:
+
+- **Deterministic Processes:** Doing things without asking AI to figure them out again.
+- **Prompt Engineering:** Telling the system what to do.
+- **Context Engineering:** Getting the right information to the right agent at the right time.
+- **Harness Engineering:** Giving agents the tools, boundaries and guidance they need.
+- **Loop Engineering:** Organizing execution, verification, correction and continuation.
+- **Graph Engineering:** Finding the paths between where you are and where you want to be.
+- **Semantic Engineering:** (My idea!) Working with you to figure out what you want and making sure the work serves that purpose.
+
+These aren't seven agents, seven mandatory meetings or seven things you have to install.
+
+Each discipline contains the ones before it.
+
+If a script can solve a problem, why pay an AI to solve it every single time? (You'd be surprised how many professionals can't answer this question. Don't be one of them. I'm begging you.)
+
+## You are the founder
+
+I use the term *founder* throughout LDL.
+
+That's you.
+
+You don't need a company, employees, a venture capitalist or a particularly impressive LinkedIn profile. Even someone like me can use it!
+
+You decide what's worth doing, what matters, what must be preserved and whether the result is good enough.
+
+Your AI should challenge your assumptions, offer alternatives and ask questions that matter. It should not shove in its own objectives over yours.
+
+This is what LDL calls **Semantic Fidelity**.
+
+We don't make the AI agree with everything you say. That makes for a boring dinner. But we make sure that, even when it disagrees with you, it's still working toward something you value.
+
+## How the loop works
+
+Here's how the LDL workflow is designed to work:
+
+1. Discuss what you want.
+2. Develop a plan that respects your requirements and constraints.
+3. Review and authorize the plan.
+4. Let engineering do the work.
+5. Have someone who didn't do the work review it. Fix the problems.
+6. Review the result against what you wanted before authorizing integration.
+7. Preserve the work, evidence and anything left to do for future sessions.
+
+Easy.
+
+You make the big decisions, boss. The AI figures out the rest.
+
+You shouldn't have to tell it to run its own tests, fix its mistakes, recite its own documentation, remind it what it was doing 5 minutes ago or read it a bedtime story. Just let it rip.
+
+## Sessions are disposable. Work isn't.
+
+GitHub is LDL's shared memory. Your chat history isn't.
+
+Issues describe the work. Repository documents preserve requirements and decisions. Pull requests and verification records show what happened.
+
+A fresh session should pick up where another one left off without making you explain everything again.
+
+And if you want to keep working in the same session, go ahead.
+
+LDL treats continuity as a requirement. The harness governs actions, not sessions.
+
+When an agent hits a roadblock, it should find a way forward within its authority instead of stopping dead in its tracks and telling you you're wrong.
+
+## Intelligence should accumulate
+
+Imagine hiring a brilliant employee with the memory of a goldfish.
+
+Imagine paying them each morning to remember what they were doing yesterday.
+
+Does that sound like something you want to spend money on? (If it does, I'm in the job market!)
+
+LDL keeps what its agents need to remember in GitHub.
+
+Sometimes that's documentation. Sometimes it's a skill. Sometimes it's a script that eliminates the need to think through the problem again.
+
+It builds a toolbox that gets more useful as it works.
+
+Use intelligence to discover. Use tools to do it fast and cheap again. Use intelligence when there's something new to figure out.
+
+## Principles
+
+LDL has a set of principles I use to judge engineering decisions and improvements. Get ready to scroll, there's a lot of 'em.
+
+- **Semantic Fidelity:** Build what the founder values.
+- **JuFDIA (Just FULLY Do It Already):** Make progress toward the goal. Don't invent reasons to stop. Yes, FULLY. F... U... and the rest.
+- **Continuity:** Preserve work, authority and context across sessions.
+- **Context Sufficiency:** Give agents what they need, when they need it.
+- **Proportional Intervention:** Intervene only as much as necessary.
+- **Verification:** Show that it works. Don't just say it does.
+- **Autonomy:** Let engineering handle engineering.
+- **Cumulative Intelligence:** Keep what you've learned and reuse it.
+- **Economy:** Don't waste time, tokens, money or human attention.
+- **Simplicity:** Complexity has to earn its existence.
+- **Portability:** Don't tie yourself to a model, provider or environment without a good reason.
+- **Continuous Improvement:** Learn from mistakes and improve how you work.
+
+Semantic Fidelity governs the rest. None of these principles gives an agent permission to ignore safety, security, privacy, authorization or resource limits. (Don't even try doing something naughty with my LDL, you rascal.)
+
+## Continuous improvement
+
+LDL is meant to improve the way it works.
+
+Mistakes, wasted tokens, unnecessary interruptions and repeated work tell us where we can do better.
+
+Instead of interrupting you every time something goes wrong, LDL uses telemetry and session post-mortems to collect information for review.
+
+Not every mistake deserves a new tool. Not every inconvenience deserves a new rule. Not every interesting idea deserves a GitHub Issue.
+
+Improvements should make engineering better, not more elaborate.
+
+I'm still working on the more advanced diagnostics.
+
+## See it in Action
+
+- [Work backward from a decision](backward-plan-exercise.md#a-worked-example-invented-to-show-the-shape). This example is fictional.
+- [One small change, three fresh AI sessions](IN-ACTION.md). We asked a word counter to read from a pipe. Here's what went wrong and what worked.
+
+## Get Started
+
+There are three ways to use LDL. You don't have to do one before another.
+
+### Level 1 — Try a technique
+
+You don't need to install anything.
+
+Take a problem and work backward from what you want using the [Bellman Backup exercise](backward-plan-exercise.md).
+
+You can do this with an AI agent or with a piece of paper.
+
+If that's all you take from LDL, cool.
+
+### Level 2 — Make it yours
+
+The [methodology documents](methodology/) explain the principles behind LDL.
+
+The [adaptation guide](methodology-guide/your-first-bellman-backup.md) helps you write project instructions based on your own values, requirements and preferences.
+
+You don't have to organize your business the way I organize mine. (You probably shouldn't.)
+
+You're building your system, not impersonating me. (Really, you shouldn't.)
+
+### Level 3 — Try the tooling
+
+LDL includes experimental tools for putting the methodology to work in a GitHub repository.
+
+The tools handle installation, work ownership, authorization, checkpoints, review and verification.
+
+Start with the [installation guide](docs/INSTALL.md), then follow the [first-cycle tutorial](docs/TUTORIAL.md).
+
+Use a scratch repository first. Review the installation, merge it into your default branch and verify that it's operational.
+
+Once you have an Issue and a plan, starting work takes one line:
+
+> Please work on #12
+
+Naturally, you'll want to replace 12 with an Issue that actually exists. Unless you enjoy confusing your AI, you sick puppy.
+
+The session-led tooling makes no model calls of its own. Your coding agent still costs whatever it normally costs. I'm not the one billing you.
+
+LDL uses your agent's credentials and does not enforce a dollar ceiling on model usage. Mind your permissions and spending.
+
+I work with Claude Code and Codex. The methodology isn't tied to either. Tool compatibility is still being tested.
+
+## Documentation
+
+- [Explore the methodology](methodology/) or [work backward from one decision](backward-plan-exercise.md).
+- [Adapt the instructions to your project](methodology-guide/your-first-bellman-backup.md).
+- [Install the experimental tools](docs/INSTALL.md) and [try a first cycle](docs/TUTORIAL.md).
+- [See both examples](#see-it-in-action), [check the evidence](EVIDENCE.md) or [look up compatibility and support](SUPPORT.md).
+- [Contribute](CONTRIBUTING.md) or [report a vulnerability privately](SECURITY.md).
+
+## A growing methodology
+
+LDL is meant to discover better ways of engineering with AI and preserve those discoveries so other people can use them.
+
+If a technique works, use it.
+
+If it doesn't, use the other ones that you like.
+
+If you discover something better, I'd like to hear about it.
+
+Different strokes for different folks, but LDL for me.
+
+Now get to it. Here we go, Loop-Dee-Loup!
 
 **Build more. Spend less.**
 
+— Lou Pine
 
+## License and contributions
 
-AI might write code faster and better than you can. But does that code get you where you want to go? Does your agent write the right thing, preserve what already works, and verify the result?
+Loop-Dee-Loup is released under the [MIT License](LICENSE).
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contributions and feedback, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities.
 
-
-Loop-Dee-Loup is an open-source methodology for engineering with AI so that it gets the results you want instead of the results it thinks you want.
-
-
-
-Start with one technique. Apply it to a problem you have. Let it earn its place, then come back for more.
-
-
-
-We'll be waiting for you.
-
-## Start here: pick one level, stop when you have what you need
-
-You do not have to adopt all of Loop-Dee-Loup. There are three levels. Each one is useful on its own, and none of them requires the next. If level 1 is all you ever use, that is a fine outcome.
-
-| Level | What you do | What it costs you | What you get | Where to stop |
-| --- | --- | --- | --- | --- |
-| **1. Try one technique** | Do one backward plan on a real engineering decision you have, using any AI chat or just a page of paper. Open [`backward-plan-exercise.md`](backward-plan-exercise.md). | About 20 to 30 minutes. Nothing to install, no account beyond whatever AI chat you already use. | A written decision meant to be defensible: what you want, what must survive and every constraint that really binds, what has to be true for the outcome to happen (worked out backward from it), the paths you compared on the whole way to the outcome (including doing nothing and reusing what exists), which one you picked and why, and how you will tell whether it worked. | As soon as you have that decision, if that is all you need. |
-| **2. Adapt the method to your project** | Give your AI environment the documents in [`methodology/`](methodology/) and run [`methodology-guide/your-first-bellman-backup.md`](methodology-guide/your-first-bellman-backup.md). It works through your own project with you, one question at a time, and proposes standing instructions and companion documents written for your values and your authority. Its questions are a guide, not a fixed script: correct or revisit an earlier answer whenever a later one changes it. | An hour or two of conversation, and your own review of what it proposes. Nothing is installed and nothing in your repositories changes unless you change it. | Project instructions (at most 8,000 characters) and companions that carry the method into your planning conversations. [`methodology-guide/reconcile-with-upstream.md`](methodology-guide/reconcile-with-upstream.md) is a separate, later exercise, not part of level 2: it checks an adapted copy against newer versions of these documents from this repository. | When your adapted instructions say what you want and you have accepted them. Nothing else here depends on it. |
-| **3. Try the tooling on one small change** | Install the experimental Loop-Dee-Loup tooling in a repository you are allowed to change and take one small change through its documented workflow: an Issue with a plan, your release of the plan, a pull request, your review. Start at [`docs/INSTALL.md`](docs/INSTALL.md); it is a four-command, additive install with a dry run and no hand editing (the install takes effect only once its pull request is merged into your default branch; `verify` tells you whether that has happened), and [`docs/TUTORIAL.md`](docs/TUTORIAL.md) walks the first cycle and stops at your two review points. You do not need level 1 or 2 first. | Node.js 22+, git, a GitHub repository, an authenticated GitHub CLI (`gh`) and a coding agent that can run shell commands. Paid model calls are made by that agent, not by this tooling's session route, and nothing in this repository limits them. Try it on a scratch repository first. | A way to run AI-assisted work with recorded authority, plans you release before work starts, and a review of each change before it is integrated, on your own terms. It is experimental (see below). | Whenever the first small change is done and you have judged it. Installing authorizes nothing; the tooling merges nothing without a review you can see. |
-
-## How this differs from asking an AI to write the code
-
-Asking for code starts from a solution you have already picked, usually the first one that came to mind. The AI is good at building what you ask for, so a wrong first choice gets built quickly and well.
-
-Loop-Dee-Loup starts at the other end. It makes you say what you actually want, what already works and must not be broken, and what binds you. Then it works backward from the outcome: what has to be true for it to happen, which of those things are genuinely necessary and which are just one way of doing it. Only then does it compare the paths across the gap, including leaving things alone and reusing what exists, by what each is worth over the whole way to the outcome, not by how easy its first step is. You can go back and change an earlier answer whenever something you learn calls for it. The AI still does the building. You decide what is worth building, and you keep the decisions that are yours: spending, anything irreversible, and whether the result is good enough. Those are decisions within what is safe, lawful and authorized; your wishes do not extend them, and the method will not help plan anything that breaks a binding limit.
-
-That is the difference: code that does what you asked, versus a result that does what you wanted.
-
-## What is established and what is not
-
-The full claim-by-claim table, with what was observed, by whom and what was not, is in [`EVIDENCE.md`](EVIDENCE.md). In short:
-
-| Claim | Status |
-| --- | --- |
-| The backward-planning technique (level 1) can be followed without help. | **Demonstrated for AI evaluators on author-written and unseen cases.** No human outside the author has been observed. |
-| The documents in `methodology/` and `methodology-guide/` describe the method and adapt it. | **Written down.** Starting points, not authority. Nothing reads or enforces them. |
-| The tooling (level 3) installs additively, repeats safely and can be rolled back. | **Experimental.** See `EVIDENCE.md` for the configurations actually tried. |
-| The tooling carries a real change from plan to a reviewed pull request and to integration. | **Experimental.** Exercised in bounded runs by its author; see `EVIDENCE.md`. Not production ready. Not independently validated. |
-| Savings in time or money from using the method. | **Unknown.** No measured result is claimed. |
-| Anyone other than the author has benefited from it. | **Unknown** until people outside the author use it on real problems. |
-
-An AI reading these files and saying they make sense is not evidence that they work. Only using them on a real problem is.
-
-## Using this repository
-
-- **Licence:** MIT, see [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md).
-- **Report a bug or give feedback:** [`CONTRIBUTING.md`](CONTRIBUTING.md). **Report a vulnerability:** [`SECURITY.md`](SECURITY.md). **What is and is not supported:** [`SUPPORT.md`](SUPPORT.md).
-
-## What is in this repository
-
-- `README.md`: this page. `EVIDENCE.md`: what was tested, how, by whom, and what was not.
-- `backward-plan-exercise.md`: level 1.
-- `methodology/`: five documents that explain the method and give you starting project instructions. `methodology-guide/`: two exercises. `your-first-bellman-backup.md` (it calls itself "Exercise 2") is level 2; `reconcile-with-upstream.md` ("Exercise 3") is a later, optional exercise, not part of any level.
-- `docs/INSTALL.md`, `docs/TUTORIAL.md`: level 3.
-- `release/`: the installer bundle (`ldl-<version>.mjs`), its `.sha256` file and two launchers. Check the digest before running it (the commands are in `docs/INSTALL.md`; this repository's release notes give the digest through a second route).
-- `source/`: the readable tooling source the bundle is built from (`reboot.mjs`, `lib/`). `tools/`: a character counter for level 2 project instructions.
-
-### Reading the references inside the reused documents
-
-The documents in `methodology/` and `methodology-guide/` were written for a larger setup:
-
-- "this folder" means `methodology/` plus `methodology-guide/`, and "`README.md`" means this page.
-- A bare file name such as `your-first-bellman-backup.md` or `executive-semantic-methodology.md` means the file of that name in `methodology-guide/` or `methodology/`. "Section N" of the methodology means the numbered heading in `methodology/executive-semantic-methodology.md`.
-- "Founder" and "engineering" in those prompts are role names: read them as you, and whoever or whatever does the work. "Binding" labels a requirement or limit that is non-negotiable.
-
-All of it is written for your own project and your own values. None of it assumes you share the author's.
+A Wolfscairn project.
