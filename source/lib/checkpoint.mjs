@@ -212,10 +212,14 @@ export function scopeReadback(scope) {
 }
 // Why a kickoff-worded instruction may not release Checkpoint 1 of Issue `ref` with this plan (empty = in scope): it must name this Issue, and an
 // ordinary Issue's recorded scope must be a single PR (a Campaign's plan is multi-PR by nature; each task PR keeps its own Checkpoint 2 stop).
-export function kickoffScope({ by, ref, scope = null, campaign = false }) {
+// Issue #252: a Parent plan that maps its expected implementation PRs to a verified set of Engineering Child assignments is the one multi-PR shape a bare kickoff releases.
+// `mapped` = {count, ok, reasons}: the awaiting record's mapping re-read against live evidence. Only an unchanged mapping whose Child count equals the recorded scope count
+// qualifies; every other multi-PR plan (and any drifted, unreadable or unrecorded mapping) still needs explicit words.
+export const mappedKickoff = (scope, mapped) => !!(mapped && mapped.ok && Number.isInteger(scope?.count) && scope.count > 1 && mapped.count === scope.count);
+export function kickoffScope({ by, ref, scope = null, campaign = false, mapped = null }) {
   const reasons = [], named = kickoffIssue(by);
   if (named === null || named !== Number(ref)) reasons.push(`the instruction names #${named}, not Issue #${ref}; a kickoff releases only the Issue it names`);
-  if (!campaign && scope?.count !== 1) reasons.push(`the plan's recorded scope is not a single implementation PR: scope is ${scopeReadback(scope)}; a kickoff releases a single-PR Issue only, so release it in explicit words${scope ? '' : ' (engineering can record the scope for this exact plan with `recover-scope` and apply this instruction with no repeat)'}`);
+  if (!campaign && scope?.count !== 1 && !mappedKickoff(scope, mapped)) reasons.push(`the plan's recorded scope is not a single implementation PR: scope is ${scopeReadback(scope)}; a kickoff releases a single-PR Issue, or a Parent whose expected PRs are mapped to verified Child assignments, only, so release it in explicit words${scope ? '' : ' (engineering can record the scope for this exact plan with `recover-scope` and apply this instruction with no repeat)'}${mapped && !mapped.ok ? `; the recorded Child mapping no longer holds: ${(mapped.reasons || []).slice(0, 4).join('; ')}` : ''}`);
   return reasons;
 }
 // Checkpoint 2: a kickoff names an Issue, never a PR; it reaches only a PR that implements that Issue (issues = the Issue numbers the PR references).
@@ -226,11 +230,14 @@ export function kickoff2Scope({ by, issues }) {
 // The Issues a Checkpoint 2 PR answers to for a kickoff: those its body references, the one its record names, and, when its awaiting record names the Campaign
 // the instruction's Issue is the root of (campaignRoot: {id, issue}), that root Issue. A Campaign task PR implements a component Issue, yet it is the
 // Campaign's stop, so `Please work on #<root>` reaches it; a PR that names another Campaign (or none) is not reached through this link.
-export function prIssues({ body, rec, campaignRoot = null, recordIssues = null }) {
+// Issue #252: parentLink = {issue, children: [numbers]}, the Parent whose VERIFIED mapping lists the Children; a PR that implements exactly one of them also answers to that Parent's kickoff.
+export function prIssues({ body, rec, campaignRoot = null, recordIssues = null, parentLink = null }) {
   const unconfirmed = issueRefs(body).length ? [] : recordRefs(body).filter((i) => !(recordIssues || []).map(Number).includes(i)); // a Refs-only PR's record never re-associates an unconfirmed or contested Issue (#299 C4)
   const out = [...issueRefs(body), ...(rec?.issue && !unconfirmed.includes(Number(rec.issue)) ? [Number(rec.issue)] : [])];
   const assoc = recordAssoc(body, recordIssues); if (assoc !== null) out.push(assoc); // Issue #299: a `Refs` association to a confirmed [record] Issue
   if (campaignRoot?.id && rec?.campaign === campaignRoot.id) out.push(Number(campaignRoot.issue));
+  const impl = issueRefs(body);
+  if (parentLink && impl.length === 1 && (parentLink.children || []).map(Number).includes(impl[0])) out.push(Number(parentLink.issue));
   return [...new Set(out)];
 }
 // The PR numbers an Issue's plan declares as work to revise, rebase or reconcile after the plan (Issue #313). Two forms, nothing broader:
@@ -269,9 +276,58 @@ const ckptName = (c) => (c.n === 1 ? 'Checkpoint 1 (the plan)' : `Checkpoint 2 (
 //    declared by the plan as work to revise/reconcile after it. A PR not so declared may be a valid next action of its own, so it refuses.
 //  - PRs only: the sole root of the stacked set (children target another candidate's branch and descend from its held head, verified by ancestry);
 //    independent roots, cycles, stale or contradictory heads refuse.
+// Issue #252 (revised 2026-12-19 under #464 disposition 6-7): Child PRs of a Parent whose released plan carries a verified mapping (candidates marked `mapped`, with `child`, `waiting`,
+// `invalid`). The CURRENT WAVE is derived from the verified mapping, never from the PRs found: every unfinished Child whose prerequisites are all verified (ctx.wave, read live by the caller;
+// a candidate with no unmet prerequisite also counts, so a replay needs no mapping read). One Parent instruction releases the whole wave together, and only when every member is complete,
+// presented and held at its own current head: its hold is intact at that head, its association is exactly its own Child and no other open PR implements the same Child. A member that is
+// still implementing (no PR yet), moved, unheld, duplicated or invalid refuses the whole wave naming each member; review never starts on partial evidence, there is no singleton bypass and
+// no ordering by the founder. A member whose Checkpoint 2 is already released (a recovered, interrupted release) is satisfied and is not written again. Dependents (unmet prerequisites)
+// are not part of the wave and keep their holds until verified results unlock their own later wave. Returns {pick: first member, picks: every member still to release, reasons, why}.
+function pickMappedChild(list, ctx = {}, all = []) {
+  const c1 = list.find((c) => c.n === 1), prs = list.filter((c) => c.n === 2 && c.mapped), others = list.filter((c) => !(c.n === 2 && c.mapped) && c !== c1);
+  const prName = (c) => `PR #${c.pr ?? c.ref}`, childName = (c) => `Child #${c.child ?? '?'}`;
+  const generic = `more than one checkpoint is open for this Parent (${list.map(ckptName).join('; ')}); say which one you are releasing`;
+  if (others.length || list.filter((c) => c.n === 1).length > 1 || list.some((c) => c.campaign)) return { pick: null, reasons: [generic, `${(others.length ? others : list).map(ckptName).join('; ')} cannot be ordered against the mapped Child PRs, so nothing is selected`] };
+  // The Parent plan itself is awaiting again (re-presented): it is next, and releasing it releases no Child PR (each keeps its own Checkpoint 2 hold).
+  if (c1) {
+    const edited = c1.state !== 'awaiting' ? 'Checkpoint 1 has no awaiting record, so no plan was presented' : !ctx.planHash || c1.plan !== ctx.planHash ? `the plan was edited after it was held (held ${String(c1.plan).slice(0, 12)}, now ${String(ctx.planHash || 'invalid').slice(0, 12)})` : null;
+    if (edited) return { pick: null, reasons: [generic, edited] };
+    return { pick: c1, reasons: [], why: `Checkpoint 1 (the Parent plan at ${String(c1.plan).slice(0, 12)}) is next: it was presented again, and ${prs.map(prName).join(', ')} stay held at their own Checkpoint 2 and are not released with it` };
+  }
+  // The wave could not be derived (unreadable mapping or Child evidence): refuse rather than treat it as empty, which could select a PR before its sibling is ready.
+  if (ctx.waveError) return { pick: null, reasons: [generic, `the current wave could not be determined, so nothing is released: ${ctx.waveError}`] };
+  const released = all.filter((c) => c.n === 2 && c.mapped && c.state === 'released' && c.child != null);
+  const why = new Map(prs.map((c) => [c, []]));
+  for (const c of prs) {
+    if (c.invalid?.length) why.get(c).push(...c.invalid);
+    if (c.state !== 'awaiting') why.get(c).push('it has no held Checkpoint 2 record, so it cannot be ordered');
+    else if (!c.head || !c.heldHead) why.get(c).push('the current or held head is unknown');
+    else if (c.head !== c.heldHead) why.get(c).push(`it moved from its held head ${String(c.heldHead).slice(0, 8)} to ${String(c.head).slice(0, 8)} after it was held`);
+    if (prs.filter((x) => x.child === c.child).length > 1) why.get(c).push(`more than one open PR implements ${childName(c)}`);
+    if (c.waiting?.length) why.get(c).push(`${childName(c)} waits on verified results of ${c.waiting.map((x) => `#${x}`).join(', ')}`);
+  }
+  const waveKids = [...new Set([...(Array.isArray(ctx.wave) ? ctx.wave : []).map(Number), ...prs.filter((c) => c.child != null && !c.waiting?.length).map((c) => Number(c.child))])].sort((a, b) => a - b);
+  const reasons = [], picks = [], held = [];
+  const pending = (Array.isArray(ctx.closurePending) ? ctx.closurePending : []).map(Number); // implementation merged, Issue still open: nothing left to review or release; engineering closes it
+  for (const c of prs) if (c.child == null && why.get(c).length) reasons.push(`${prName(c)}: ${why.get(c).join('; ')}`); // an association that names no single mapped Child cannot be placed in or out of a wave
+  for (const k of waveKids) {
+    const mine = prs.filter((c) => Number(c.child) === k);
+    if (!mine.length) { if (!released.some((c) => Number(c.child) === k)) reasons.push(`Child #${k} is in the current wave but has no presented PR yet (still implementing, or its PR is not associated with it); review does not start until every wave member is complete, presented and held`); continue; }
+    for (const c of mine) { if (why.get(c).length) reasons.push(`${prName(c)} (${childName(c)}): ${why.get(c).join('; ')}`); else picks.push(c); }
+  }
+  for (const k of pending) held.push(`Child #${k}: its implementing PR is merged and its Issue is still open (closure pending, owned by engineering); it needs no review or release, and Children that wait on it stay held until it is verified complete`);
+  for (const c of prs) if (c.child != null && c.waiting?.length) held.push(`${prName(c)} (${childName(c)}): ${why.get(c).join('; ')}`);
+  if (reasons.length) return { pick: null, reasons: [generic, `the current wave (${waveKids.map((x) => `#${x}`).join(', ')}) is not ready, so nothing in it is released`, ...reasons.map((r) => `not eligible: ${r}`), ...held.map((h) => `not in the wave, stays held: ${h}`)] };
+  if (!picks.length) return { pick: null, reasons: [generic, ...held.map((h) => `not eligible: ${h}`)] };
+  picks.sort((a, b) => Number(a.child) - Number(b.child));
+  // Every member of the wave (released ones included) so a recovered, interrupted release still records the whole wave on the last member it writes (#476 reviewer note 2).
+  const members = [...picks, ...released.filter((c) => waveKids.includes(Number(c.child)))].map((c) => ({ pr: c.pr, child: c.child, head: c.state === 'released' ? (c.heldHead ?? c.head) : c.head })).sort((a, b) => Number(a.child) - Number(b.child));
+  return { pick: picks[0], picks, members, reasons: [], why: `the current wave (${waveKids.map((x) => `Child #${x}`).join(', ')}) is complete, presented and held at each member's own current head: ${picks.map((c) => `${prName(c)} (${childName(c)}) at ${String(c.head).slice(0, 8)}`).join(', ')} are released together${released.length ? `; already released and not written again: ${released.map((c) => prName(c)).join(', ')}` : ''}${held.length ? `. Not in the wave, still held: ${held.join('; ')}` : ''}` };
+}
 export function pickCheckpoint(cands, ctx = {}) {
   const list = (cands || []).filter((c) => c.state !== 'released');
   if (!list.length) return { pick: null, reasons: [] };
+  if (list.some((c) => c.n === 2 && c.mapped)) return pickMappedChild(list, ctx, cands || []); // Issue #252: before the single-candidate shortcut, so a lone Child PR is still checked
   if (list.length === 1) return { pick: list[0], reasons: [] };
   const generic = `more than one checkpoint is open for this Issue (${list.map(ckptName).join('; ')}); say which one you are releasing`;
   const why = [], refuse = () => ({ pick: null, reasons: [generic, ...why] });
@@ -412,6 +468,8 @@ export function readBack(records, n, expect) {
   if (st.state !== 'awaiting') return { ok: false, reason: `the newest Checkpoint ${n} record is ${st.state}, not awaiting` };
   const want = n === 1 ? ['plan', st.rec.plan] : ['head', st.rec.head];
   if (expect?.[want[0]] !== want[1]) return { ok: false, reason: `the newest Checkpoint ${n} record names ${want[0]} ${String(want[1]).slice(0, 12)}, not ${String(expect?.[want[0]]).slice(0, 12)}` };
+  // Issue #252: a presentation that maps Child assignments is ready only when the newest record reads back with exactly that mapping (Parent, count, Child ids, assignment digests and edges).
+  if (n === 1 && expect?.mapping !== undefined && st.rec.mapping?.digest !== expect.mapping) return { ok: false, reason: `the newest Checkpoint 1 record carries mapping ${String(st.rec.mapping?.digest ?? 'none').slice(0, 12)}, not the presented ${String(expect.mapping).slice(0, 12)}` };
   return { ok: true, reason: null };
 }
 // Stale-bookkeeping repair (Issue #264, behavior 2): may a bare kickoff record `awaiting` for the artifact as it stands, and release it, in one operation?
@@ -424,7 +482,7 @@ export function repairCheck({ n, cp, by, ref, current, presented, driverPr = fal
   const mismatch = cp.state === 'awaiting' && (n === 1 ? cp.rec?.plan !== now : cp.rec?.head !== now);
   if (!isBareKickoff(by) || cp.state === 'released' || !(cp.state === 'none' || mismatch)) return { ok: false, applies: false, stale: null, reasons: [] };
   const reasons = [];
-  reasons.push(...(n === 1 ? kickoffScope({ by, ref, scope: scopeForRelease({ cp, current }), campaign: !!cp.rec?.campaign }) : kickoff2Scope({ by, issues: current?.issues })));
+  reasons.push(...(n === 1 ? kickoffScope({ by, ref, scope: scopeForRelease({ cp, current }), campaign: !!cp.rec?.campaign, mapped: current?.mapped }) : kickoff2Scope({ by, issues: current?.issues })));
   if (n === 1 && cp.rec?.campaign) reasons.push('a Campaign\'s plan is never repaired by a kickoff; release it in explicit words');
   if (driverPr) reasons.push('a driver-owned PR is held by the driver itself; its record is not repaired by a kickoff');
   if (!now) reasons.push(n === 1 ? 'the plan no longer validates' : 'the PR head could not be read');
@@ -458,7 +516,7 @@ export function releaseCheck({ n, cp, by, current, corrections, ref, scope: rele
   // exists) and be unchanged. Checkpoint 1: the plan hash equals the plan as it stands (an Issue: single-PR plan; a Campaign: its own plan).
   // Checkpoint 2: the PR implements the Issue the kickoff names and its head equals the head held (a moved head is re-held, not released).
   const kick = isBareKickoff(by);
-  const scope = !kick ? [] : n === 1 ? kickoffScope({ by, ref, scope: scopeForRelease({ cp, current }), campaign: !!cp.rec?.campaign }) : kickoff2Scope({ by, issues: current?.issues });
+  const scope = !kick ? [] : n === 1 ? kickoffScope({ by, ref, scope: scopeForRelease({ cp, current }), campaign: !!cp.rec?.campaign, mapped: current?.mapped }) : kickoff2Scope({ by, issues: current?.issues });
   const eligible = kick && cp.state === 'awaiting' && !scope.length;
   const kickoff = eligible && (n === 1 ? !!current?.planHash && cp.rec?.plan === current.planHash : current?.head === cp.rec?.head);
   if (cp.state === 'none') return { ok: false, action: 'refuse', reasons: [`no Checkpoint ${n} is awaiting here`] };
@@ -468,6 +526,7 @@ export function releaseCheck({ n, cp, by, current, corrections, ref, scope: rele
   if (!kickoff && scope.length && (n === 2 || cp.rec?.plan === current?.planHash)) reasons.push(...scope);
   if (n === 1 && !current?.planHash) reasons.push('the plan no longer validates');
   if (n === 1 && corrections) reasons.push('--corrections applies to Checkpoint 2 only');
+  if (n === 1 && current?.mapped && !current.mapped.ok && cp.state === 'awaiting') reasons.push(`the Child assignments mapped by this plan no longer read as reviewed (${(current.mapped.reasons || []).slice(0, 4).join('; ')}); the plan is presented again, not released`);
   if (reasons.length) return { ok: false, action: 'refuse', reasons };
   if (n === 2 && current?.head !== cp.rec.head) return { ok: false, action: 'rehold', reasons: [`PR head is ${String(current?.head).slice(0, 8)}, not the ${String(cp.rec.head).slice(0, 8)} that was held for review; held again at the current head, still stopped`] };
   return { ok: true, action: 'release', reasons: [], kickoff };
@@ -476,7 +535,8 @@ export function releaseCheck({ n, cp, by, current, corrections, ref, scope: rele
 export const awaitingRecord = (n, f) => ({ type: 'checkpoint', n, state: 'awaiting', ...f });
 export const releasedRecord = (n, aw, f) => ({ type: 'checkpoint', n, state: 'released', head: aw.head ?? null,
   ...(n === 1 ? { plan: f.plan, ...(aw.plan !== f.plan ? { awaitingPlan: aw.plan } : {}), ...(aw.code ? { code: aw.code } : {}) } : { pr: aw.pr, ...(Array.isArray(aw.protectedPaths) ? { protectedPaths: aw.protectedPaths } : {}) }),
-  task: aw.task ?? null, campaign: aw.campaign ?? null, by: f.by, ...(f.kickoff ? { kickoff: true } : {}), ...(f.corrections ? { corrections: f.corrections } : {}), ...(f.scope ? { scope: f.scope } : {}), ...(f.recovery ? { recovery: f.recovery } : {}) });
+  task: aw.task ?? null, campaign: aw.campaign ?? null, by: f.by, ...(f.kickoff ? { kickoff: true } : {}), ...(f.corrections ? { corrections: f.corrections } : {}), ...(f.scope ? { scope: f.scope } : {}), ...(f.recovery ? { recovery: f.recovery } : {}),
+  ...(n === 1 && (f.mapping ?? aw.mapping) ? { mapping: f.mapping ?? aw.mapping } : {}), ...(n === 2 && (f.parent ?? aw.parent) ? { parent: f.parent ?? aw.parent } : {}) });
 
 // Checkpoint 2 report: the five items the founder reviews with ChatGPT. Built from facts the driver read, never from a session's say-so.
 // A warning can narrow reporting only. It never decides release or landing.
@@ -491,6 +551,7 @@ export function reportN2(x) {
     `- **Known limitations:** ${x.limitations}`,
     `- **Outstanding obligations:** ${x.obligations.join('; ')}.`,
     `- **Driver-protected paths changed:** ${x.protectedPaths?.length ? `${x.protectedPaths.join(', ')}${x.noMerge ? '' : `. Your \`Please work on #${x.issue ?? 'N'}\` (or an explicit instruction to merge this PR, naming it) is also the founder authorization \`land --founder\` requires, for exactly these paths, including at later heads that descend from this one (review corrections inside the authorized scope need no new approval; the final head is independently reviewed and landed pinned); paths added later, materially expanded scope, a rewritten branch, spending limits and permissions are not covered and still apply`}` : 'none'}.`,
+    ...(x.parent ? [`- **Parent mapping (Issue #252):** this PR implements Child #${x.parent.child} of Parent #${x.parent.issue}${x.parent.plan ? `, released plan \`${String(x.parent.plan).slice(0, 12)}\`` : ''}${x.parent.verified ? ', mapping and assignment verified live' : `, mapping NOT verified (${(x.parent.reasons || []).slice(0, 3).join('; ') || 'unreadable'})`}. \`Please work on #${x.parent.issue}\` releases this PR together with every other member of its current wave, only when all are complete, presented and held at their own heads; dependents stay held until verified results unlock their wave.`] : []),
     ...(x.since ? [`- **Revision:** this replaces the reviewed head \`${String(x.since.head).slice(0, 8)}\`. Changes since then: ${x.since.changes || 'not stated by the session; state them when presenting'}.${x.since.newProtected?.length ? ` Newly affected protected paths: ${x.since.newProtected.join(', ')}.` : ''} Earlier approval does not carry to this head.${x.since.correctionOnly && !x.noMerge ? ' The earlier release was limited to corrections only: landing or merge still requires a release at the revised head.' : ''}`] : []),
     ...(x.cost != null ? [`- **Cost so far:** $${Number(x.cost).toFixed(2)}.`] : []),
     x.noMerge ? 'DO NOT MERGE. Keep this PR held. This report requests no release.' : `\nFounder action after engineering confirms readiness: review PR #${x.pr} at \`${String(x.head).slice(0, 8)}\`: ${x.issue ? `\`Please work on #${x.issue}\` (or an explicit instruction to merge this PR) authorizes the remaining engineering lifecycle at this head; ` : 'proceed (an explicit instruction to merge this PR authorizes the remaining engineering lifecycle), '}ask for corrections, reject, or redirect in ordinary words (a correction revises this PR and holds it here again; it never releases it).`].join('\n');
@@ -502,10 +563,11 @@ export function reportN1(x) {
     ...(x.since ? [`- **Revision:** this replaces the reviewed plan \`${x.since.plan}\`. Changes since then: ${x.since.changes || 'not stated by the session; state them when presenting'}. Earlier approval does not carry to this plan.`] : []),
     ...(x.dependencies?.heldPrs?.length ? [`- **Ordering verified before this presentation (Issue #357):** an ordinary \`Please work on #${x.issue}\` selects Checkpoint 1 only; ${x.dependencies.heldPrs.map((n) => `PR #${n}`).join(', ')} stay held at Checkpoint 2 and are revised under this plan, with their own separate stop.`] : []),
     ...(x.planText != null && !x.campaign ? [`- **Scope (Issue #357, recorded once when the plan was presented; a bare instruction reads this record, never the text):** ${scopeReadback(x.scope ?? null)}. A bare instruction releases only a single-PR reading.${otherCountWording(x.planText).length ? ` Other PR-count wording in the plan, for your review: ${otherCountWording(x.planText).map((s) => `"${s}"`).join('; ')}.` : ''}`] : []),
+    ...(x.mapping ? [`- **Child mapping (Issue #252, read live and recorded once with this presentation):** ${x.mapping.count} Child assignment(s), mapping digest \`${String(x.mapping.digest).slice(0, 12)}\`: ${x.mapping.items.map((c) => `#${c.issue} (assignment ${c.digest.slice(0, 8)}${c.after.length ? `, after ${c.after.map((a) => `#${a}`).join(', ')}` : ''})`).join('; ')}. \`Please work on #${x.issue}\` releases this plan only while every Child, native link, assignment digest, count and prerequisite edge still reads exactly as shown; it advances no Child PR, and each Child PR still stops at its own Checkpoint 2.`] : []),
     ...(x.expectedPrs != null ? [`- Expected Checkpoint 2 stops: ${x.expectedPrs} (one per implementation PR).`] : []),
     x.campaign
       ? `\nFounder action: review the plan on #${x.issue}: \`Please work on #${x.issue}\` releases this plan (activation then follows under the Campaign record; every task PR still stops at Checkpoint 2, and acceptance stays yours), or change or reject it in ordinary words.`
-      : x.planText != null && x.scope?.count !== 1
+      : x.planText != null && x.scope?.count !== 1 && !x.mapping
         // Issue #347: a bare kickoff releases a single-PR plan only (kickoffScope), so never advertise it for a plan it cannot release.
         ? `\nFounder action: review the plan on #${x.issue}: it expects more than one implementation PR, or its scope is not a closed field, so a bare \`Please work on #${x.issue}\` does not release it; release it in explicit words (for example "proceed with the plan on #${x.issue} as written"), or change or reject it in ordinary words (a change revises the plan and holds it here again).`
         : `\nFounder action: review the plan on #${x.issue}: \`Please work on #${x.issue}\` authorizes implementation of this plan through opening the PR; or change or reject it in ordinary words (a change revises the plan and holds it here again; it never releases it).`].join('\n');
@@ -529,7 +591,9 @@ export function recordAssoc(body, recordIssues) {
 }
 // Issue #299 (C4): the open PRs, released or not, whose association with record Issue `issue` is `Refs` alone. More than one is ambiguous and refused everywhere.
 export const recordPrsFor = (prs, issue) => (prs || []).filter((p) => !issueRefs(p.body).length && recordRefs(p.body).length === 1 && recordRefs(p.body)[0] === Number(issue)).map((p) => p.number);
-export function landGate({ body, prRecords, issueRecords, descends, head, protectedFiles = [], recordIssues = null }) {
+// Issue #252: parentAuth = {[child]: {applies, ok, reasons, parent, plan}} read live by the caller (lib/parent-map.mjs parentAuthority). A Child whose own Checkpoint 1 is not released is
+// covered only by its Parent's released plan with a mapping that still holds, an unchanged assignment and verified prerequisites; the Child PR keeps its own Checkpoint 2.
+export function landGate({ body, prRecords, issueRecords, descends, head, protectedFiles = [], recordIssues = null, parentAuth = null, waveHold = [] }) {
   const impl = issueRefs(body), assoc = recordAssoc(body, recordIssues), refs = impl;
   if (!refs.length && assoc === null) {
     const loose = recordRefs(body);
@@ -546,11 +610,18 @@ export function landGate({ body, prRecords, issueRecords, descends, head, protec
     const unlisted = Array.isArray(listed) ? protectedFiles.filter((f) => !listed.includes(f)) : protectedFiles;
     if (unlisted.length) reasons.push(`protected path(s) changed that the Checkpoint 2 report did not list: ${unlisted.join(', ')}${Array.isArray(listed) ? '' : ' (the record carries no list)'}; hold the PR again (\`checkpoint --pr\`) for review`);
   }
-  for (const n of refs) if (cpState(issueRecords?.[n], 1).state !== 'released') reasons.push(`Checkpoint 1 not released for Issue #${n}`);
+  reasons.push(...waveHold);
+  const viaParent = [];
+  for (const n of refs) {
+    if (cpState(issueRecords?.[n], 1).state === 'released') continue;
+    const pa = parentAuth?.[n];
+    if (pa?.applies && pa.ok) { viaParent.push(`#${n} under Parent #${pa.parent}'s released plan ${String(pa.plan).slice(0, 12)}`); continue; }
+    reasons.push(`Checkpoint 1 not released for Issue #${n}${pa?.reasons?.length ? ` (${pa.reasons.slice(0, 4).join('; ')})` : ''}`);
+  }
   // A kickoff release of Checkpoint 2 whose report listed the protected paths is the founder authorization `land` needs for exactly those paths (Issue #264,
   // decision 4). Founder decision 2026-11-02 (supersedes the exact-head requirement added in review round 1): a descending head (review corrections inside the authorized scope) keeps the reference; the descends reason above refuses a rewritten branch and the disclosure check refuses any unlisted path and a record with no list. Independent review of the final head is checked by `land` itself.
   const founderRef = pr.state === 'released' && pr.rec.kickoff && protectedFiles.length && !reasons.length && disclosesProtected(pr.rec, protectedFiles) ? `${pr.rec.by} (kickoff release of Checkpoint 2 at ${String(pr.rec.head).slice(0, 8)}, listed paths: ${pr.rec.protectedPaths.join(', ')})` : null;
-  return { reasons, note: pr.state === 'released' ? `Checkpoint 2 released at ${String(pr.rec.head).slice(0, 8)}` : null, founderRef };
+  return { reasons, note: pr.state === 'released' ? `Checkpoint 2 released at ${String(pr.rec.head).slice(0, 8)}${viaParent.length ? `; Checkpoint 1 inherited: ${viaParent.join(', ')}` : ''}` : null, founderRef };
 }
 
 // Activation must see the plan the founder released: the Campaign Issue's current plan hash must equal the hash in the released Checkpoint 1 record

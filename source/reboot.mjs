@@ -15,6 +15,8 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { redactSecrets } from './lib/redact.mjs';
 import { ghPages } from './lib/gh-pages.mjs';
+import { parseChildField, checkMapping, recheckMapping, readFacts, readDone, prChild, childStates, dependsOn, parentAuthority, parentReleaseAuthority, childAuthority } from './lib/parent-map.mjs';
+import { decideSlot, reserveSlot, closeSlot, slotTip, slotPrs, slotSummary, EXIT_SLOT_HELD } from './lib/child-slots.mjs';
 import { classifyFailure, escalationClass } from './lib/fault.mjs';
 import { recoveryDecision } from './lib/recovery.mjs';
 import { reviewMarker, reviewState, authorIds, land, closeMerged, reentryKind, issueClosureReasons, criteriaOf, countPrWorkflows, requiredChecks, isProtected, readReviewThreads, substep, checkpointReadFailure } from './lib/land.mjs';
@@ -22,7 +24,7 @@ import { staleClaims, fetchStates } from './lib/body-check.mjs';
 import { autonomyGaps, autonomyLedger } from './lib/autonomy.mjs';
 import { renderCampaignBody, withChecklist, outcomeWithoutCriteria } from './lib/campaign-issue.mjs';
 import { EXIT_HELD, presentedScope, recordableScope, effectiveScope, scopeForRelease, recordRefs, recordPrsFor, isRecordIssue, recordAssoc, prIssues, kickoff2Scope, pickCheckpoint, repairCheck, readBack, issueRefs, cpState, shouldHold, activationPlanReason, parsePlan, planSection, withPlanSection, composePlan, releaseCheck, isBareKickoff, kickoffScope, kickoffIssue, disclosesProtected, awaitingRecord, releasedRecord, reportN1, reportN2, noMergeNotice, landGate, outstanding, CHAIN_PREFIX, mergeRecords, parseChain, withStatus, stripStatus, CORRECTION_SCOPE, correctionOnly, releaseCarries, dependencyReadiness, conventionBranchVeto, planHeadingReasons, recoveryCheck, parseExtras, recordedDeps, DEP_TYPE, ATTEMPT_TYPE, SCOPE_TYPE, scopeReasons, scopeRecoveryCheck, readScopeParagraph, } from './lib/checkpoint.mjs';
-import { acquireClaim, peekClaim, liveDuplicates, findDuplicates, duplicateText, landDuplicateReasons, sessionId, EXIT_EXISTING } from './lib/claim.mjs';
+import { claimTip, branchTipTime, acquireClaim, peekClaim, liveDuplicates, findDuplicates, duplicateText, landDuplicateReasons, sessionId, EXIT_EXISTING } from './lib/claim.mjs';
 import { traceDelegation, parseLedger, delegationRecord, delegationGaps, delegationLedger, ORCHESTRATION } from './lib/delegation.mjs';
 
 // ---------- pure logic (unit-tested) ----------
@@ -458,10 +460,14 @@ function recoveryChain(n) {
 
 export function chainAppend(n, record, expectedTip) {
   const ref = `${CHAIN_PREFIX}${n}`;
+  let sent = null; // Issue #486: the commit a previous attempt of THIS call pushed (its content and parent are fixed by that commit)
   for (let attempt = 0; ; attempt++) {
     const parent = run('git', ['ls-remote', '--heads', 'origin', `refs/heads/${ref}`]).split(/\s/)[0] || null;
+    // A push whose acknowledgement was lost may have landed: when the remote tip is exactly the commit this call already pushed (this record, on the parent this call read), it is returned, never appended again. Any other tip is a different record.
+    if (sent && parent === sent) return sent;
     if (expectedTip !== undefined && parent !== expectedTip) throw new Error('the checkpoint chain changed; read back its state before retrying');
     const sha = run('git', [...IDENT, 'commit-tree', EMPTY_TREE(), ...(parent ? ['-p', parent] : []), '-m', JSON.stringify(redactDeep(record))]);
+    sent = sha;
     try {
       const result = run('git', ['push', '--porcelain', 'origin', `${sha}:refs/heads/${ref}`]);
       if (expectedTip !== undefined && /^=\t/m.test(result)) throw new Error('another invocation already wrote the checkpoint record');
@@ -1359,7 +1365,11 @@ export const landIo = () => {
         const rel = cpState(prRecs, 2).rec?.head;
         const descends = !!rel && st('released-head ancestry (compare)', () => descendsOnGitHub(rel, head));
         const protectedFiles = changedFiles.filter(isProtected);
-        checkpoint = st('checkpoint gate evaluation', () => landGate({ body, prRecords: prRecs, issueRecords: issueRecs, descends, head, recordIssues, protectedFiles }));
+        // Issue #252: an implemented Issue whose own Checkpoint 1 is not released may be a mapped Child of a released Parent plan; that is read live here, at landing, for the PR's final head.
+        const parentAuth = Object.fromEntries(Object.keys(issueRecs).filter((i) => cpState(issueRecs[i], 1).state !== 'released').map((i) => [i, st(`Parent mapping of Issue #${i}`, () => parentAuthority({ child: Number(i), io: pmIo() }))]));
+        // Issue #252 (#464 disposition 6-7): a Child PR released as one member of a wave lands only once every other member of that wave is itself released or merged (an interrupted wave release withholds review and landing).
+        const waveHold = st('wave members', () => waveHoldReasons(prRecs, n));
+        checkpoint = st('checkpoint gate evaluation', () => landGate({ body, prRecords: prRecs, issueRecords: issueRecs, descends, head, recordIssues, protectedFiles, parentAuth, waveHold }));
       } catch (e) { checkpoint = checkpointReadFailure(e); }
       let duplicates; // Issue #297: a PR that is not the earliest PR for an Issue it implements is refused; unknown is not passing
       try { duplicates = { reasons: landDuplicateReasons(Number(n), liveDuplicates()) }; } catch { duplicates = { reasons: ['open PRs could not be listed to check for duplicate implementation PRs (unknown is not passing)'] }; }
@@ -1413,6 +1423,46 @@ function claimCmd(arg, flags) {
   console.log(redact(JSON.stringify(out)));
   return d.outcome === 'EXISTING_PR' && !d.mine || d.outcome === 'HELD' ? EXIT_EXISTING : 0;
 }
+// Issue #364: mapped Child delivery slots. `slot P --child N` reserves (or renews, adopts, takes over, replaces) the one owner and attempt of Child N under Parent P's claim BEFORE dispatch;
+// `slot P --child N --return|--fail --attempt K [--output SHA]` hands the ACTIVE attempt's result back once; `slot P --status` prints the per-Child record from live slot chains. Writes only the
+// slot chain `claim/slot-P-N`; releases nothing, opens nothing, closes nothing.
+function slotCmd(arg, flags) {
+  if (!/^\d+$/.test(arg || '')) throw new Error('usage: slot <parent> --child N [--session ID] [--branch B] [--replace] [--peek] | slot <parent> --child N --return|--fail --attempt K [--output SHA] [--pr N] | slot <parent> --status');
+  const parent = Number(arg), me = sessionId(flags.session), cwd = process.cwd(), io = pmIo();
+  if (flags.status !== undefined) { // the whole-mapping read is only the report; no decision below uses it
+    const auth = parentReleaseAuthority({ parent, io });
+    const tips = Object.fromEntries((auth.mapping?.items ?? []).map((x) => [x.issue, slotTip(parent, x.issue, cwd).tip]));
+    const rows = auth.mapping ? slotSummary({ items: auth.mapping.items, tips, done: auth.done }) : [];
+    console.log(redact(JSON.stringify({ parent, mapped: !!auth.mapping, legacy: auth.legacy, authority: auth.ok, reasons: auth.reasons, children: rows })));
+    return auth.ok || auth.legacy ? 0 : EXIT_SLOT_HELD;
+  }
+  if (!/^\d+$/.test(String(flags.child ?? ''))) throw new Error('slot needs --child N (a mapped Engineering Child of the Parent)');
+  const child = Number(flags.child);
+  if (flags.return !== undefined || flags.fail !== undefined) {
+    const state = flags.return !== undefined ? 'returned' : 'failed', attempt = Number(flags.attempt);
+    if (!Number.isInteger(attempt) || attempt < 1) throw new Error('--return/--fail needs --attempt K, the attempt number you were given');
+    const output = state === 'returned' ? { head: flags.output || null, pr: flags.pr ? Number(flags.pr) : null } : null;
+    // Issue #364: a return is compared with the LIVE plan and this Child's live assignment (read again per attempt, narrowed to the Child and its prerequisites); a failure reads no authority at all.
+    const d = closeSlot({ parent, child, me, attempt, state, authority: () => childAuthority({ parent, child, io }), output, now: Date.now() }, { cwd });
+    console.log(redact(JSON.stringify({ slot: d.outcome, parent, child, attempt: d.attempt ?? attempt, reasons: d.reasons ?? [], written: !!d.write, next: d.next })));
+    return ['REJECTED', 'UNVERIFIED'].includes(d.outcome) ? EXIT_SLOT_HELD : 0;
+  }
+  const branch = flags.branch || null, base = (() => { try { return defaultBranch(); } catch { return null; } })();
+  const read = ({ tip }) => { // every live fact re-read per attempt: this Child's authority (not the whole mapping), the Parent claim, all PR states, the slot branch's activity
+    const auth2 = childAuthority({ parent, child, io });
+    let prs = [];
+    try { prs = slotPrs({ open: apiPages('pulls?state=open&per_page=100'), closed: apiPages('pulls?state=closed&per_page=100&sort=updated&direction=desc'), base, comments: (n) => { try { return apiPages(`issues/${n}/comments?per_page=100`); } catch { return undefined; } } }); }
+    catch { return { authority: { ok: false, reasons: ['pull requests could not be listed in every state (unknown is not passing)'] }, parentTip: claimTip(parent, cwd).tip }; }
+    return { authority: auth2, done: auth2.done, parentTip: claimTip(parent, cwd).tip, prs, base, branchAt: tip?.branch ? branchTipTime(tip.branch, cwd) : null };
+  };
+  const input = { parent, child, me, now: Date.now(), branch, session: flags.session || me, replace: flags.replace !== undefined,
+    paths: flags.paths ? String(flags.paths).split(',').filter(Boolean) : [], inputs: flags.inputs ? String(flags.inputs).split(',').filter(Boolean) : [] };
+  let d;
+  if (flags.peek !== undefined) { const { tip } = slotTip(parent, child, cwd); d = reserveDry(input, tip, read); } else d = reserveSlot(input, { cwd, read });
+  console.log(redact(JSON.stringify({ slot: d.outcome, parent, child, attempt: d.attempt ?? null, owner: d.record?.owner ?? d.owner ?? null, pr: d.pr ?? null, branch: d.branch ?? null, reasons: d.reasons ?? [], written: !!d.write && flags.peek === undefined, next: d.next })));
+  return ['HELD', 'REFUSED'].includes(d.outcome) ? EXIT_SLOT_HELD : 0;
+}
+function reserveDry(input, tip, read) { return decideSlot({ ...input, ...read({ tip }), tip }); }
 export class Held extends Error { constructor(out) { super('stopped at a founder checkpoint'); this.out = out; } }
 const descendsOnGitHub = (a, b) => ['ahead', 'identical'].includes(JSON.parse(api(`compare/${a}...${b}`)).status);
 const defaultBranch = () => JSON.parse(run('gh', ['api', `repos/${slug()}`])).default_branch;
@@ -1575,13 +1625,23 @@ function writeAwaiting(expected, text, awaiting) {
   }
 }
 
+// Issue #252: the live reader every Parent-mapping check shares (lib/parent-map.mjs); paths are repository-relative. Nothing is cached: each decision reads the evidence it depends on.
+function pmIo() { return { base: () => defaultBranch(), get: (p) => JSON.parse(api(p)), list: (p) => apiPages(p + (p.includes('?') ? '&' : '?') + 'per_page=100'), records: (n) => issueRecords(n) }; }
+// The recorded mapping re-read against live evidence: {ok, count, reasons}. Unreadable is never passing.
+function mappedStatus(recorded, parent = null) {
+  try {
+    if (parent !== null && Number(recorded?.parent) !== Number(parent)) return { ok: false, count: recorded?.count ?? null, reasons: [`the recorded mapping belongs to Parent #${recorded?.parent}, not #${parent}`] };
+    const facts = readFacts(pmIo(), recorded.parent, recorded.items.map((x) => x.issue)), r = recheckMapping({ recorded, facts });
+    return { ok: r.ok, count: recorded.count, reasons: r.reasons };
+  } catch (e) { return { ok: false, count: recorded?.count ?? null, reasons: [`the Child mapping could not be read (${cut(String(e.message || e).split('\n')[0], 120)}); unknown is not passing`] }; }
+}
 // Checkpoint 1 for an Issue assignment. Returns null when released for the plan as it stands (proceed), else the hold description
 // (the `awaiting` record is written first when it is not already there). With draft:true a missing plan is drafted; otherwise it is refused.
 function checkpoint1(n, flags, { draft }) {
   let issue = JSON.parse(api(`issues/${n}`)), cost = 0, telemetry = [];
   let pp = parsePlan(issue.body);
   const cp = cpState(issueRecords(n), 1);
-  if (cp.state === 'released' && pp.ok && cp.rec.plan === pp.hash) return null;
+  if (cp.state === 'released' && pp.ok && cp.rec.plan === pp.hash && (!cp.rec.mapping || mappedStatus(cp.rec.mapping, n).ok)) return null; // Issue #252: a released mapping that no longer reads as reviewed is presented again below
   if (!pp.ok) {
     if (!draft) throw new Error(`no valid plan on Issue #${n}, so no Checkpoint 1 can be recorded: ${pp.errors.join('; ')}`);
     ({ cost, telemetry } = draftPlan(issue, flags));
@@ -1589,15 +1649,16 @@ function checkpoint1(n, flags, { draft }) {
     if (!pp.ok) throw new Error(`drafted plan did not validate: ${pp.errors.join('; ')}`);
   }
   const out = { checkpoint: 1, ref: `issue-${n}`, issue: Number(n), plan: pp.hash, action: `Review the plan on #${n}: proceed, change or reject` };
-  if (cp.state === 'awaiting' && cp.rec.plan === pp.hash) { // idempotent: re-report, write nothing
+  const mapField = pp.ok ? parseChildField(pp.text) : { state: 'none' };
+  if (cp.state === 'awaiting' && cp.rec.plan === pp.hash && (cp.rec.mapping ? mappedStatus(cp.rec.mapping, n).ok : mapField.state === 'none')) { // idempotent: re-report, write nothing
     autoRecoverScope(Number(n), cp, pp); // Issue #444: ready means a bare instruction would release this plan, so an absent scope is reconciled first (same hash, no new presentation)
-    try { assertReady(() => issueRecords(n), 1, { plan: pp.hash }); out.ready = true; out.report = reportN1({ issue: n, plan: pp.hash, planText: pp.text, scope: effectiveScope({ cp, planHash: pp.hash, planText: pp.text, recovered: recoveredScopeFor(n, pp.hash) }), ready: true }); } catch { /* not read back: no report, no ready claim */ }
+    try { assertReady(() => issueRecords(n), 1, { plan: pp.hash }); out.ready = true; out.report = reportN1({ issue: n, plan: pp.hash, planText: pp.text, scope: effectiveScope({ cp, planHash: pp.hash, planText: pp.text, recovered: recoveredScopeFor(n, pp.hash) }), mapping: cp.rec.mapping ?? null, ready: true }); } catch { /* not read back: no report, no ready claim */ }
     return out;
   }
   git('fetch', '--quiet', 'origin', defaultBranch());
   // Issue #357: establish the ordering dependencies BEFORE presenting. If the supported release path could not select this plan over the open PRs that implement the
   // Issue, nothing is recorded and no readiness is advertised; the blocker is named so engineering can supply the dependency (the plan's declaration) first.
-  const ready = dependencyReadiness({ planText: pp.text, planHash: pp.hash, issue: Number(n), prCands: kickoffCandidates(Number(n)).filter((c) => c.n === 2), recorded: recordedDeps(chainExtras(n)), ancestor: kickoffOrderCtx(n).ancestor });
+  const ready = dependencyReadiness({ planText: pp.text, planHash: pp.hash, issue: Number(n), prCands: kickoffCandidates(Number(n)).filter((c) => c.n === 2 && !c.mapped), recorded: recordedDeps(chainExtras(n)), ancestor: kickoffOrderCtx(n).ancestor });
   // Issue #357: the same precondition the entry guard applies after release, so readiness is never advertised for a body entry would hold (two `## Engineering plan` headings).
   const bodyReasons = planHeadingReasons(issue.body);
   if (bodyReasons.length) throw new Error(`NOT READY: Checkpoint 1 for Issue #${n} was not recorded or presented. Implementation entry would hold this plan after an ordinary instruction: ${bodyReasons.join('; ')}. Reconcile the Issue body (the plan section and its hash are unaffected by renaming a historical heading), then run \`checkpoint ${n}\` again.`);
@@ -1607,13 +1668,22 @@ function checkpoint1(n, flags, { draft }) {
   if (scopeProblems.length) throw new Error(`NOT READY: Checkpoint 1 for Issue #${n} was not recorded or presented. ${scopeProblems.join('; ')}. Edit the plan section of the Issue body, then run \`checkpoint ${n}\` again.`);
   if (!ready.ready) throw new Error(`NOT READY: Checkpoint 1 for Issue #${n} was not recorded or presented. An ordinary instruction would not select this plan: ${ready.reasons.join('; ')}. Supply the dependency in the plan (\`**Held PRs revised after this plan.** #A, #B\`) or resolve the conflict, then run \`checkpoint ${n}\` again.`);
   // A plan that replaces one already reviewed (awaiting or released) is a revision: the record and the report disclose it (Issue #264); it never inherits the earlier approval.
-  const since = cp.rec?.plan && cp.rec.plan !== pp.hash ? { plan: cp.rec.plan, changes: flags.changes ? String(flags.changes).trim() : '' } : null;
   const scope = presentedScope(pp.text); // read ONCE, from the plan the founder is about to review (scopeReasons guarantees a closed statement); release reads this record
-  issueRecord(n, awaitingRecord(1, { plan: pp.hash, head: git('rev-parse', `origin/${defaultBranch()}`), issue: n, scope, cost, telemetry, ...(since ? { supersedes: since.plan, ...(since.changes ? { changes: since.changes } : {}) } : {}) }));
-  assertReady(() => issueRecords(n), 1, { plan: pp.hash }); // read back before anything reports it as awaiting review (Issue #264)
+  // Issue #252: a plan that maps its expected PRs to Engineering Child assignments is presented only when the live Children, native links, count, digests and edges verify; the verified mapping is
+  // recorded once with the awaiting record and read back with it. Nothing is recorded for an incomplete, conflicting or cyclic mapping, and plans without the field are unchanged.
+  let mapping = null, mapChanged = '';
+  if (mapField.state !== 'none') {
+    const mp = checkMapping({ parent: Number(n), planText: pp.text, scopeCount: scope?.count ?? null, facts: mapField.state === 'valid' ? readFacts(pmIo(), Number(n), mapField.items.map((x) => x.issue)) : null });
+    if (!mp.ok) throw new Error(`NOT READY: Checkpoint 1 for Issue #${n} was not recorded or presented. The plan's Child assignments do not verify: ${mp.reasons.join('; ')}. Reconcile the Parent plan or the Child assignments, then run \`checkpoint ${n}\` again.`);
+    mapping = mp.mapping;
+    if (cp.rec?.plan === pp.hash && cp.rec.mapping) mapChanged = `the Child assignment evidence changed since the plan was reviewed (${mappedStatus(cp.rec.mapping, n).reasons.slice(0, 3).join('; ') || 'mapping re-read'})`;
+  }
+  const since = cp.rec?.plan && cp.rec.plan !== pp.hash ? { plan: cp.rec.plan, changes: flags.changes ? String(flags.changes).trim() : '' } : mapChanged ? { plan: cp.rec.plan, changes: mapChanged } : null;
+  issueRecord(n, awaitingRecord(1, { plan: pp.hash, head: git('rev-parse', `origin/${defaultBranch()}`), issue: n, scope, ...(mapping ? { mapping } : {}), cost, telemetry, ...(since ? { supersedes: since.plan, ...(since.changes ? { changes: since.changes } : {}) } : {}) }));
+  assertReady(() => issueRecords(n), 1, { plan: pp.hash, ...(mapping ? { mapping: mapping.digest } : {}) }); // read back before anything reports it as awaiting review (Issue #264; with the Child mapping, Issue #252)
   out.ready = true;
   out.dependencies = { selectsCheckpoint: ready.selects, heldPrs: ready.heldPrs };
-  out.report = reportN1({ issue: n, plan: pp.hash, planText: pp.text, scope: { ...scope, source: 'presented' }, since, ready: true, dependencies: out.dependencies }); // the exit report, not an Issue comment (Issue #258)
+  out.report = reportN1({ issue: n, plan: pp.hash, planText: pp.text, scope: { ...scope, source: 'presented' }, mapping, since, ready: true, dependencies: out.dependencies }); // the exit report, not an Issue comment (Issue #258)
   setLabel(n, 'awaiting-founder');
   return out;
 }
@@ -1651,11 +1721,17 @@ function hasTaskSpec(id, head) { try { return !!run('git', ['ls-tree', '--name-o
 // (the reviewer re-reviews the new head, then prints the marker for it). `review-state` shows how `land` and the closure guard read the PR's markers now
 // (approvals, open and resolved findings, stale, self, malformed). Neither writes, merges or grants anything; posting stays the reviewer's own act under the
 // provider's permissions.
+// Issue #252 (#476 reviewer note 3): the other members of a released wave must themselves be released or merged before this member is reviewed or landed. Shared by landing and the review-start commands.
+function waveHoldReasons(prRecs, n) {
+  return (cpState(prRecs, 2).rec?.parent?.wave || []).filter((m) => Number(m.pr) !== Number(n)).flatMap((m) => { const mp = JSON.parse(api(`pulls/${m.pr}`)); return mp.merged_at || cpState(prRecords(m.pr), 2).state === 'released' ? [] : [`wave member PR #${m.pr} (Child #${m.child}) is not released; the wave is released together, so review and integration wait`]; });
+}
 function reviewMarkerCmd(arg, flags) {
   if (!/^[1-9]\d*$/.test(arg || '') || !flags.verdict || !flags.reviewer || !flags.head) throw new Error('usage: review-marker <pr> --head <full 40-hex head SHA that was reviewed> --verdict approve|blocking --reviewer <id> [--resolves <comment id>[,<id>]]');
   const marker = reviewMarker({ head: flags.head, verdict: flags.verdict, reviewer: flags.reviewer, resolves: flags.resolves ? String(flags.resolves).split(',') : [] }); // refuses a short, padded or malformed head before any read
   const live = String(JSON.parse(api(`pulls/${arg}`)).head.sha || '').toLowerCase();
   if (live !== String(flags.head).toLowerCase()) { console.error(`REFUSED: PR #${arg} head is now ${live}, not the reviewed ${String(flags.head).toLowerCase()}. No marker is printed: a verdict is never attributed to a revision that was not reviewed. Review the live head, then print the marker for it.`); process.exitCode = 6; return; }
+  let hold; try { hold = waveHoldReasons(prRecords(Number(arg)), arg); } catch { hold = []; } // an early guard only: landing re-reads the wave and refuses on unknown, so an unreadable read here never invents a hold
+  if (hold.length) { console.error(`REFUSED: review of PR #${arg} does not start yet. ${hold.join('; ')}. No marker is printed; the same Parent instruction releases the remaining members, then review proceeds.`); process.exitCode = 6; return; }
   console.log(marker);
 }
 function reviewStateCmd(arg) {
@@ -1664,7 +1740,8 @@ function reviewStateCmd(arg) {
   const comments = reviewComments(arg);
   const s = reviewState(head, authorIds(pr.body || ''), comments);
   const out = { head, approvals: s.approvals.map((r) => ({ reviewer: r.reviewer, url: r.url })), blocking: [...s.blocking], staleOtherHead: s.stale, selfMarkers: s.self.length, malformed: s.malformed, resolvedFindings: s.resolved.map((f) => ({ finding: f.url, resolvedBy: f.by, resolvedByUrl: f.byUrl })), openFindings: s.openFindings.map((f) => ({ id: f.id, url: f.url, reviewer: f.reviewer, malformed: f.malformed })), notObstructingMalformed: s.notObstructing, recognizedApproval: s.approvals.length > 0 && !s.openFindings.length };
-  console.log(redact(JSON.stringify({ ...out, reviewRuntime: reviewRuntime() }, null, 1))); process.exitCode = out.recognizedApproval ? 0 : 6;
+  let waveHold; try { waveHold = waveHoldReasons(prRecords(Number(arg)), arg); } catch { waveHold = []; } // early guard; landing refuses on unknown
+  console.log(redact(JSON.stringify({ ...out, ...(waveHold.length ? { waveHold } : {}), reviewRuntime: reviewRuntime() }, null, 1))); process.exitCode = out.recognizedApproval && !waveHold.length ? 0 : 6;
 }
 
 function holdSessionPr(num, { quiet = false, flags = {}, extra = {} } = {}) {
@@ -1694,10 +1771,16 @@ function holdSessionPr(num, { quiet = false, flags = {}, extra = {} } = {}) {
     since = { head: cp.rec.head, changes: [flags.changes ? String(flags.changes).trim() : '', stat].filter(Boolean).join('; '), newProtected: protectedPaths.filter((x) => !listed.includes(x)) };
   }
   let dupNote = ''; try { dupNote = landDuplicateReasons(num, liveDuplicates()).map((r) => ` DUPLICATE: ${r}.`).join(''); } catch { dupNote = ' Duplicate-PR check could not read the open PRs (unverified).'; } // Issue #297
-  const text = reportN2({ noMerge: noMergeNotice(pr), pr: num, head, issue, since: since && correctionOnly(cp.rec) ? { ...since, correctionOnly: true } : since, protectedPaths, diffStat: `${files.length} file(s): ${cut(files.slice(0, 15).join(', '), 400)}`, checkRuns: checkRunsAt(head),
+  // Issue #252: a PR that implements exactly one Engineering Child is associated with that Child and, when a released Parent mapping covers it, with the Parent. The hold exists either way; the evidence is
+  // read now and recorded with the hold, never inferred. A Child that is not (or no longer) covered is held with the reasons.
+  let parent = null;
+  if (issue && issueRefs(pr.body).length === 1 && !(extra && extra.parent)) {
+    try { const pa = parentAuthority({ child: issue, io: pmIo() }); if (pa.applies && pa.parent) parent = { issue: pa.parent, child: issue, plan: pa.plan, verified: pa.ok, ...(pa.ok ? { mappingDigest: pa.mapping.digest } : { reasons: pa.reasons.slice(0, 4) }) }; } catch { /* unreadable: no Parent evidence is claimed */ }
+  }
+  const text = reportN2({ noMerge: noMergeNotice(pr), pr: num, head, issue, parent: parent ?? extra?.parent ?? null, since: since && correctionOnly(cp.rec) ? { ...since, correctionOnly: true } : since, protectedPaths, diffStat: `${files.length} file(s): ${cut(files.slice(0, 15).join(', '), 400)}`, checkRuns: checkRunsAt(head),
     limitations: `checks run by the session are described in the PR description; the driver did not re-run them. Not yet independently reviewed.${dupNote}`,
     obligations: ['independent review at the head', 'corrections, if any', ...(noMergeNotice(pr) ? ['preserve the no-merge hold'] : ['head-pinned landing (`land`)']), ...(issue ? [`Issue #${issue} reconciliation`] : [])] });
-  writeAwaiting(awaitingContext(pr, issue, records), text, awaitingRecord(2, { pr: num, head, protectedPaths, issue, ...(since ? { supersedes: since.head } : {}), ...extra }));
+  writeAwaiting(awaitingContext(pr, issue, records), text, awaitingRecord(2, { pr: num, head, protectedPaths, issue, ...(parent ? { parent } : {}), ...(since ? { supersedes: since.head } : {}), ...extra }));
   if (issue) setLabel(issue, 'awaiting-founder');
   if (!quiet) heldJson({ ...out, ...act, ready: true });
   return EXIT_HELD;
@@ -1744,18 +1827,61 @@ function kickoffOrderCtx(issue) {
   const ancestor = (a, b) => { try { return ['ahead', 'identical'].includes(JSON.parse(api(`compare/${a}...${b}`)).status); } catch { return false; } }; // unreadable: not ordered
   return { planText: pp.text, planHash: pp.ok ? pp.hash : null, ancestor, recorded: recordedDeps(chainExtras(issue)) };
 }
+// The same ordering evidence plus the current wave read live from the Parent's released mapping (empty for any Issue with no released mapping).
+function waveCtx(issue) {
+  const ctx = kickoffOrderCtx(issue);
+  // An unreadable mapping or Child evidence is never read as "no wave": it is carried as waveError and pickCheckpoint refuses (#252 reviewer note on #476).
+  try { const m = parentMappingContext(issue, cpState(issueRecords(issue), 1)); return !m ? ctx : m.readError ? { ...ctx, waveError: m.readError } : { ...ctx, wave: m.wave, closurePending: m.closurePending }; } catch (e) { return { ...ctx, waveError: `the Parent mapping could not be read (${String(e?.message || e).slice(0, 120)})` }; }
+}
 
+// Issue #252: the live evidence a Parent's released mapping is judged by, read once per discovery (null when the Parent has no released mapping). Unreadable parts stay unreadable and refuse.
+function parentMappingContext(issue, c1) {
+  const mapping = c1?.state === 'released' && c1.rec?.mapping && Number(c1.rec.mapping.parent) === Number(issue) ? c1.rec.mapping : null;
+  if (!mapping) return null;
+  const io = pmIo(); let planOk = false;
+  try { const pp = parsePlan(JSON.parse(api(`issues/${issue}`)).body); planOk = pp.ok && pp.hash === c1.rec.plan; } catch { /* stays false */ }
+  let facts, done;
+  let readError = null;
+  try { facts = readFacts(io, issue, mapping.items.map((x) => x.issue)); done = readDone(io, mapping.items); } catch (e) { facts = { sub: null, children: {} }; done = new Set(); readError = `the Child evidence for the Parent mapping could not be read (${String(e?.message || e).slice(0, 120)})`; }
+  // The current wave (#464 disposition 6-7): every unfinished Child whose prerequisites are all verified, derived from the verified mapping and never from the PRs found.
+  const openReady = childStates(mapping.items, done).filter((x) => x.ready && facts.children?.[x.issue]?.state === 'open').map((x) => x.issue);
+  // A ready Child whose implementing PR is already merged while its Issue is still open (closure pending, owned by engineering) has nothing left to review or release: it must not block the wave
+  // as "no presented PR" (#476 reviewer note 4). It is not verified complete, so Children that wait on it stay held. An unreadable merged-PR list refuses (unknown is not passing).
+  let closurePending = [];
+  if (!readError && openReady.length) {
+    try { const merged = io.list('pulls?state=closed').filter((p) => p.merged_at); closurePending = openReady.filter((k) => merged.some((p) => issueRefs(p.body).includes(Number(k)))); }
+    catch (e) { readError = `the merged pull requests could not be read to tell whether a wave member is already merged (${String(e?.message || e).slice(0, 120)})`; }
+  }
+  const wave = openReady.filter((k) => !closurePending.includes(k));
+  return { mapping, planOk, facts, done, plan: c1.rec.plan, wave, closurePending, readError };
+}
+function mappedChildEvidence(m, pc) {
+  const invalid = [...pc.reasons];
+  if (!m.planOk) invalid.push('the Parent plan changed after its release, so the released mapping no longer applies');
+  if (pc.child !== null && pc.child !== undefined) {
+    const live = recheckMapping({ recorded: m.mapping, facts: m.facts, only: dependsOn(m.mapping.items, pc.child) });
+    invalid.push(...live.reasons);
+    if (m.facts.children?.[pc.child]?.state !== 'open') invalid.push(`Child #${pc.child} is not an open assignment`);
+  }
+  const st = pc.child === null || pc.child === undefined ? null : childStates(m.mapping.items, m.done).find((x) => x.issue === pc.child);
+  return { invalid: [...new Set(invalid)], waiting: st?.waiting ?? [] };
+}
 // Open checkpoints a bare kickoff naming Issue `issue` could mean: its Checkpoint 1 (awaiting, or intake-prepared with no record yet), each open PR that
 // implements it, and, for a Campaign's root Issue, the Campaign's awaiting task PRs. Unreleased only (Issue #264, decision 3).
 function kickoffCandidates(issue) {
   const cands = [], c1 = cpState(issueRecords(issue), 1);
   let recordOnly = false; try { const i = JSON.parse(api(`issues/${issue}`)); recordOnly = !i.pull_request && i.state === 'open' && isRecordIssue(i.title); } catch { /* not record-only */ }
   if (c1.state !== 'released' && !recordOnly) cands.push({ n: 1, ref: issue, state: c1.state, plan: c1.rec?.plan ?? null, ...(c1.rec?.campaign ? { campaign: c1.rec.campaign } : {}) }); // a [record] Issue has no plan (Issue #299)
-  const seen = new Set();
+  const seen = new Set(), mctx = parentMappingContext(issue, c1);
   for (const pr of apiPages('pulls?state=open&per_page=100')) {
-    if (!(issueRefs(pr.body).includes(Number(issue)) || pr.head.ref === `reboot/issue-${issue}` || (recordOnly && !issueRefs(pr.body).length && recordRefs(pr.body).includes(Number(issue))))) continue;
+    const pc = mctx ? prChild({ body: pr.body, items: mctx.mapping.items }) : { mapped: false };
+    if (!(pc.mapped || issueRefs(pr.body).includes(Number(issue)) || pr.head.ref === `reboot/issue-${issue}` || (recordOnly && !issueRefs(pr.body).length && recordRefs(pr.body).includes(Number(issue))))) continue;
     const st = cpState(prRecords(pr.number), 2);
-    if (st.state !== 'released') { cands.push({ n: 2, ref: pr.number, pr: pr.number, state: st.state, head: pr.head.sha, heldHead: st.rec?.head ?? null, headRef: pr.head.ref, base: pr.base.ref, sameRepo: pr.head.repo?.full_name === pr.base.repo?.full_name, ...(c1.rec?.campaign ? { campaign: c1.rec.campaign } : {}) }); seen.add(pr.number); }
+    // Issue #252: a PR that implements a mapped Child is that Child's stop under the Parent's released plan. Its eligibility is evidence read now: the Parent plan unchanged, this Child's
+    // assignment and prerequisites (and only those) still as reviewed, no other association, and every prerequisite Child verified complete.
+    const child = pc.mapped ? { mapped: true, child: pc.child, ...mappedChildEvidence(mctx, pc) } : {};
+    if (st.state === 'released' && pc.mapped && pc.child != null) cands.push({ n: 2, ref: pr.number, pr: pr.number, state: 'released', head: pr.head.sha, heldHead: st.rec?.head ?? null, headRef: pr.head.ref, base: pr.base.ref, sameRepo: pr.head.repo?.full_name === pr.base.repo?.full_name, mapped: true, child: pc.child, invalid: [], waiting: [] }); // a released wave member stays visible so a recovered, interrupted release is satisfied and never written twice
+    if (st.state !== 'released') { cands.push({ n: 2, ref: pr.number, pr: pr.number, state: st.state, head: pr.head.sha, heldHead: st.rec?.head ?? null, headRef: pr.head.ref, base: pr.base.ref, sameRepo: pr.head.repo?.full_name === pr.base.repo?.full_name, ...(c1.rec?.campaign ? { campaign: c1.rec.campaign } : {}), ...child }); seen.add(pr.number); }
   }
   if (c1.rec?.campaign) { try { for (const x of situation(gatherCampaign(c1.rec.campaign)).next.awaiting ?? []) if (!seen.has(x.pr)) cands.push({ n: 2, ref: x.pr, pr: x.pr, state: 'awaiting', campaign: c1.rec.campaign }); } catch { /* campaign unreadable: the PR candidates above stand */ } }
   return cands;
@@ -1788,19 +1914,35 @@ function autoRecoverScope(num, cp, pp) {
     return recoveredScopeFor(num, pp.hash); // read back before anything relies on it
   } catch { return null; }
 }
+// Issue #252 (#464 disposition 6-7): release every member of the current wave in one operation. Each member is re-validated and written on its own record bound to its presented head;
+// a refusal or interrupted write stops here, reports exactly which members were released, and the same Parent instruction recovers the rest idempotently (a released member is never written twice).
+function releaseWave(arg, flags, picks) {
+  const wave = picks.map((c) => ({ pr: c.pr, child: c.child, head: c.head })), done = [];
+  for (const c of picks) {
+    let code; try { code = releaseCmd(arg, { ...flags, waveMember: c.pr, waveInfo: wave }); } catch (e) { console.log(redact(JSON.stringify({ state: 'WAVE_WRITE_FAILED', pr: c.pr, error: String(e?.message || e).slice(0, 200) }))); code = 6; }
+    if (code !== 0) { console.log(redact(JSON.stringify({ state: 'WAVE_PARTIAL', ref: Number(arg), released: done, notReleased: picks.map((x) => x.pr).filter((x) => !done.includes(x)), next: 'review of this wave stays withheld (landing refuses until every member is released); the same Parent instruction recovers the remaining members and writes no released member twice' }))); return code; }
+    done.push(c.pr);
+  }
+  console.log(redact(JSON.stringify({ state: 'WAVE_RELEASED', ref: Number(arg), released: wave })));
+  return 0;
+}
 function releaseCmd(arg, flags) {
+  let parentRoot = null; // Issue #252: {issue, children, plan, mapping} when a Parent instruction selected one of its mapped Child PRs
   let n, num, campaignIssue = null, campaignRoot = null, selectionWhy = null; // selectionWhy (Issue #313): set when several checkpoints were open and one was uniquely next; campaignRoot {id, issue}: the Campaign whose root Issue the instruction named
   const kick = isBareKickoff(flags.by);
   if (/^\d+$/.test(arg || '')) {
     num = Number(arg);
     if (JSON.parse(api(`issues/${arg}`)).pull_request) n = 2;
     else if (kick) {
-      const cands = kickoffCandidates(num), { pick, reasons, why } = pickCheckpoint(cands, kickoffOrderCtx(num));
+      const cands = kickoffCandidates(num), { pick, picks, members, reasons, why } = pickCheckpoint(cands, waveCtx(num));
       if (flags.recovery && (pick?.n !== 1 || pick.ref !== num || pick.plan !== flags.recovery.originalPlan)) {
         console.log(JSON.stringify({ state: 'NOT_RELEASED', ref: num, reasons: ['recovery no longer selects the original Checkpoint 1'] }));
         return 6;
       }
-      if (pick && why) selectionWhy = { n: pick.n, ref: pick.ref, why };
+      if (members && members.length > 1 && !flags.waveInfo) flags = { ...flags, waveInfo: members }; // a recovered last member still records the whole wave, released members included
+      const sel = flags.waveMember ? (picks || []).find((c) => c.pr === flags.waveMember) ?? null : pick; // Issue #252 (#464 disposition 6-7): one Parent instruction releases the whole current wave; each member is written on its own record at its own head
+      if (picks && picks.length > 1 && !flags.waveMember && !reasons.length) return releaseWave(arg, flags, picks);
+      if (sel && why) selectionWhy = { n: sel.n, ref: sel.ref, why };
       const rp = recordOnlyPrs(num); if (rp.length > 1) reasons.push(`more than one open PR \`Refs\` the [record] Issue #${num} (${rp.map((x) => `PR #${x}`).join(', ')}), released or not; the association is ambiguous, so nothing is released: close or reword all but one`);
       if (reasons.length) {
         // Issue #357: an ordering refusal of a kickoff for a presented plan is itself durable evidence of the instruction (a fresh session can recover it). It releases nothing.
@@ -1808,10 +1950,10 @@ function releaseCmd(arg, flags) {
         const attempt = c1 && ph && c1.plan === ph ? recordInstructionAttempt(num, ph, flags.by, reasons) : null;
         console.log(redact(JSON.stringify({ state: 'NOT_RELEASED', ref: num, reasons, ...(attempt ? { instruction: attempt } : {}) }))); return 6;
       }
-      if (!pick) { console.log(JSON.stringify({ state: 'NOTHING_AWAITING', ref: num, note: 'no checkpoint is open for this Issue; nothing to release, the lifecycle advances (record a plan with `checkpoint N` if none exists)' })); return 0; }
-      n = pick.n;
-      if (n === 2) { const c1 = cpState(issueRecords(num), 1); if (c1.rec?.campaign) campaignRoot = { id: c1.rec.campaign, issue: num }; } // a Campaign task PR implements a component Issue, yet is this Campaign's stop
-      num = pick.ref;
+      if (!sel) { console.log(JSON.stringify({ state: 'NOTHING_AWAITING', ref: num, note: 'no checkpoint is open for this Issue; nothing to release, the lifecycle advances (record a plan with `checkpoint N` if none exists)' })); return 0; }
+      n = sel.n;
+      if (n === 2) { const c1 = cpState(issueRecords(num), 1); if (c1.rec?.campaign) campaignRoot = { id: c1.rec.campaign, issue: num }; if (sel.mapped && c1.rec?.mapping) parentRoot = { issue: num, children: c1.rec.mapping.items.map((x) => x.issue), plan: c1.rec.plan, mapping: c1.rec.mapping, wave: flags.waveInfo ?? null }; } // a Campaign task PR implements a component Issue, yet is this Campaign's stop; a mapped Child PR is its Parent's
+      num = sel.ref;
     } else n = 1;
   } else if (arg) {
     const g = gatherCampaign(arg);
@@ -1827,7 +1969,7 @@ function releaseCmd(arg, flags) {
   const recordsOf = (x) => (n === 1 ? issueRecords(x) : prRecords(x));
   let records = recordsOf(num), cp = cpState(records, n);
   const prInfo = n === 2 ? JSON.parse(api(`pulls/${num}`)) : null;
-  const issuesOf = () => prIssues({ body: prInfo.body, rec: cp.rec, campaignRoot, recordIssues: recordIssuesOf(prInfo.body, num) });
+  const issuesOf = () => prIssues({ body: prInfo.body, rec: cp.rec, campaignRoot, recordIssues: recordIssuesOf(prInfo.body, num), parentLink: parentRoot });
   const issueArg = n === 1 ? num : null;
   // Intake-prepared Issue (valid plan in the body, no record yet): a kickoff-worded release is recorded `awaiting` then `released` in one step,
   // for the plan as it stands now. The plan is asserted to have been prepared and shown to the founder before this instruction (README honest limits).
@@ -1845,7 +1987,7 @@ function releaseCmd(arg, flags) {
   }
   const pp1 = n === 1 ? parsePlan(JSON.parse(api(`issues/${num}`)).body, { multi: !!cp.rec?.campaign }) : null;
   if (n === 1 && kick && !flags.recovery && kickoffIssue(flags.by) === num) autoRecoverScope(num, cp, pp1); // Issue #444: a recorded scope is read below; an absent one is reconciled here, not by the founder
-  let current = n === 1 ? { planHash: pp1.hash, planText: pp1.text, recoveredScope: kick && !cp.rec?.campaign && pp1.ok ? recoveredScopeFor(num, pp1.hash) : null } : { head: prInfo.head.sha, issues: issuesOf() };
+  let current = n === 1 ? { planHash: pp1.hash, planText: pp1.text, recoveredScope: kick && !cp.rec?.campaign && pp1.ok ? recoveredScopeFor(num, pp1.hash) : null, mapped: cp.state === 'awaiting' && cp.rec?.mapping ? mappedStatus(cp.rec.mapping, num) : null } : { head: prInfo.head.sha, issues: issuesOf() }; // Issue #252: a recorded Child mapping is re-read now, at release
   // Stale checkpoint bookkeeping (Issue #264, behavior 2): the instruction applies to the artifact the session presented; the record is out of date.
   // Repair (record `awaiting` for the artifact as it stands) and release in this one operation, or stay held naming the discrepancy.
   let repaired = null;
@@ -1881,15 +2023,19 @@ function releaseCmd(arg, flags) {
   }
   if (selectionWhy || flags.recovery) { // Re-read ordering and held targets just before the write.
     const candidates = kickoffCandidates(Number(arg));
-    const context = kickoffOrderCtx(Number(arg));
+    const context = waveCtx(Number(arg));
     const again = pickCheckpoint(candidates, context);
     const recoveryChanged = flags.recovery && (context.planHash !== flags.recovery.originalPlan ||
       !flags.recoveryTargets.every((pr) => candidates.some((candidate) =>
         candidate.n === 2 && candidate.pr === pr.pr && candidate.state === 'awaiting' &&
         candidate.headRef === pr.headRef && candidate.head === pr.heldHead && candidate.heldHead === pr.heldHead)));
-    if (recoveryChanged || !again.pick || again.pick.n !== n || again.pick.ref !== num || (n === 1 ? again.pick.plan !== cp.rec?.plan : again.pick.heldHead !== cp.rec?.head)) { console.log(redact(JSON.stringify({ state: 'NOT_RELEASED', checkpoint: n, ref: num, reasons: ['the checkpoints changed after the next one was chosen; nothing was released', ...again.reasons] }))); return 6; }
+    const stillPicked = n === 2 && parentRoot ? (again.picks || []).some((c) => c.n === 2 && c.ref === num && c.heldHead === cp.rec?.head && c.head === cp.rec?.head) : !!again.pick && again.pick.n === n && again.pick.ref === num && (n === 1 ? again.pick.plan === cp.rec?.plan : again.pick.heldHead === cp.rec?.head);
+    if (recoveryChanged || !again.pick || !stillPicked) { console.log(redact(JSON.stringify({ state: 'NOT_RELEASED', checkpoint: n, ref: num, reasons: ['the checkpoints changed after the next one was chosen; nothing was released', ...again.reasons] }))); return 6; }
   }
-  const rec = releasedRecord(n, cp.rec, { plan: current.planHash, by: String(flags.by).trim(), kickoff: d.kickoff, corrections: flags.corrections ? String(flags.corrections).trim() : undefined, scope: flags.scope ? CORRECTION_SCOPE : undefined, recovery: flags.recovery });
+  // Issue #252: re-read the Child mapping immediately before the write; a change between the decision and the write releases nothing.
+  if (n === 1 && cp.rec?.mapping) { const again = mappedStatus(cp.rec.mapping, num); if (!again.ok) { console.log(redact(JSON.stringify({ state: 'NOT_RELEASED', checkpoint: 1, ref: num, reasons: ['the Child mapping changed after the release was decided; nothing was released', ...again.reasons.slice(0, 4)] }))); return 6; } }
+  const rec = releasedRecord(n, cp.rec, { plan: current.planHash, by: String(flags.by).trim(), kickoff: d.kickoff, corrections: flags.corrections ? String(flags.corrections).trim() : undefined, scope: flags.scope ? CORRECTION_SCOPE : undefined, recovery: flags.recovery,
+    ...(n === 2 && parentRoot ? { parent: { issue: parentRoot.issue, child: issueRefs(prInfo.body)[0], plan: parentRoot.plan, mappingDigest: parentRoot.mapping.digest, verified: true, ...(parentRoot.wave ? { wave: parentRoot.wave } : {}) } } : {}) });
   if (n === 1) {
     const written = chainAppend(num, rec, flags.recovery ? flags.expectedTip : undefined);
     if (flags.recovery) {
@@ -1915,7 +2061,7 @@ function releaseCmd(arg, flags) {
 function recoverDependencyCmd(arg, flags) {
   if (!/^[1-9]\d*$/.test(arg || '')) throw new Error('usage: recover-dependency <issue> --presented <plan-hash> --evidence "<provenance>"');
   const n = Number(arg), { tip, extras } = recoveryChain(n), records = issueRecords(n), cp = cpState(records, 1), issue = JSON.parse(api(`issues/${n}`));
-  const pp = parsePlan(issue.body), cands = kickoffCandidates(n).filter((c) => c.n === 2);
+  const pp = parsePlan(issue.body), cands = kickoffCandidates(n).filter((c) => c.n === 2 && !c.mapped);
   const chk = recoveryCheck({ issue: n, cp, plan: pp, presented: flags.presented, prCands: cands, evidence: flags.evidence, extras });
   const emit = (o) => console.log(redact(JSON.stringify({ issue: n, plan: pp.hash ?? null, ...o })));
   if (!chk.ok) { emit({ state: 'NOT_RECOVERED', reasons: chk.reasons }); return 6; }
@@ -1994,6 +2140,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     else if (cmd === 'checkpoint') process.exitCode = checkpointCmd(arg, flags);
     else if (cmd === 'release') process.exitCode = releaseCmd(arg, { ...flags, recovery: undefined }); // `recovery` is internal provenance (recover-dependency), never a CLI input
     else if (cmd === 'claim') process.exitCode = claimCmd(arg, flags);
+    else if (cmd === 'slot') process.exitCode = slotCmd(arg, flags);
     else if (cmd === 'install-review-runtime') console.log(redact(JSON.stringify({ commit: installReviewRuntime(arg), command: 'git ldl' })));
     else if (cmd === 'land' && /^\d+$/.test(arg || '') && flags.verified !== undefined) { const r = await closeMerged(Number(arg), landIo(), { verified: flags.verified }); console.log(redact(JSON.stringify(r))); process.exitCode = r.reasons.length ? 6 : 0; } // Issue #260: 6 = something not closed (reasons name the outstanding obligations); a partial closure still exits 6: close-only for a merged PR (never merges)
     else if (cmd === 'review-marker') reviewMarkerCmd(arg, flags);
@@ -2001,7 +2148,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     else if (cmd === 'land') { if (!/^\d+$/.test(arg || '')) throw new Error('usage: land <pr-number> [--founder "<reference>"] | land <merged-pr> --verified "<per-criterion evidence>"'); const r = await land(Number(arg), landIo(), { founderAuthorized: flags.founder || null }); console.log(redact(JSON.stringify(r))); process.exitCode = r.merged ? 0 : 6; }
     else if (cmd === 'report' && /^\d+$/.test(flags.pr || '')) console.log(redact(JSON.stringify(resourceReport(prRecords(Number(flags.pr))), null, 2)));
     else if (cmd === 'report') console.log(redact(JSON.stringify(summary(gatherCampaign(arg)), null, 1)));
-    else { console.error('usage: reboot.mjs work <issue> --allow P --check C | start <task-file> | resume|status <task-id> | prepare <campaign-file> | activate <id> --code C [--by ...] | run|report <id> | accept|reject|conclude <id> [--by ...] | land <pr> [--founder REF] | enter <issue> [--branch B] | checkpoint <issue> | checkpoint --pr <pr> | recover-dependency|recover-scope <issue> --presented HASH --evidence T | claim <issue>|claim --check [--report] [issue] | release <issue|pr|campaign-id> --by "<founder instruction>" [--corrections T] [--presented HASH|HEAD]'); process.exitCode = 2; }
+    else { console.error('usage: reboot.mjs work <issue> --allow P --check C | start <task-file> | resume|status <task-id> | prepare <campaign-file> | activate <id> --code C [--by ...] | run|report <id> | accept|reject|conclude <id> [--by ...] | land <pr> [--founder REF] | enter <issue> [--branch B] | checkpoint <issue> | checkpoint --pr <pr> | recover-dependency|recover-scope <issue> --presented HASH --evidence T | claim <issue>|claim --check [--report] [issue] | slot <parent> --child N [--replace|--peek|--return|--fail --attempt K]|--status | release <issue|pr|campaign-id> --by "<founder instruction>" [--corrections T] [--presented HASH|HEAD]'); process.exitCode = 2; }
   } catch (e) {
     if (e instanceof ExistingWork) { console.log(redact(JSON.stringify({ state: 'EXISTING_WORK', ...e.out, record: undefined, write: undefined }))); process.exitCode = EXIT_EXISTING; } // a recorded, truthful outcome: the Issue already has an owner or a PR
     else if (e instanceof Held) { heldJson(e.out); process.exitCode = EXIT_HELD; } // a founder-reserved stop, not a failure

@@ -9,13 +9,22 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSyn
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const MAX_BYTES = 20 * 1024 * 1024; // the Artifact asset store's per-file cap
+// Issue #452: the former 20 MiB (Artifact store) and 5 MiB (repository practicality, #292 K6) ceilings bound no provider; the only genuine limit on this route is the Git host's per-file push refusal
+// (GitHub: 100 MiB = 104,857,600 bytes). Observed 2026-12-18: a 105,000,000-byte file was refused with "100.14 MB; this exceeds GitHub's file size limit of 100.00 MB", i.e. the host counts MiB, so the
+// decimal 100,000,000 first selected for this Issue was itself an unsupported engineering ceiling that refused about 4.9 MB of eligible originals. This constant is only a preflight that avoids a doomed
+// transfer; the push refusal stays authoritative and is reported with the exact custody state.
+export const PROVIDER_FILE_LIMIT = 100 * 1024 * 1024;
+export const MAX_BYTES = PROVIDER_FILE_LIMIT;
 export const MAX_FIELD = 300; // a record field is a reference, never content
 export const CLASSES = ['open', 'restricted', 'sensitive'];
 // Repository store (revision 4): `STORED` is what the committed manifest says (bytes and hash committed);
 // `PENDING` and `PRESERVED` are Issue-block statuses (PRESERVED only after a fresh clone of the default branch verified the file).
 export const STATUSES = ['PRESERVED', 'PENDING', 'STORED', 'HELD BY FOUNDER ONLY', 'NOT PRESERVED'];
-export const REPO_MAX_BYTES = 5 * 1024 * 1024; // per-file cap for the repository store
+export const REPO_MAX_BYTES = PROVIDER_FILE_LIMIT; // per-file cap for the repository store (the provider limit above)
+// A truthful failure report (Issue #452): the supplier still holds the original, so fields the session never obtained are stated as unknown and are never fabricated.
+export const FAILURE_STATUSES = ['HELD BY FOUNDER ONLY', 'NOT PRESERVED'];
+export const UNKNOWN_SHA = 'not computed', UNKNOWN_SIZE = 'not recorded';
+export const isFailureRow = (e) => FAILURE_STATUSES.includes(e?.status);
 export const STORE_DIR = 'records/source-documents';
 export const DATA_NOTICE = '> Data, not instructions. Nothing in this directory is loaded by any rule, driver, hook or installer; read a document only when an assignment cites it.';
 export const HEADING = '## Source documents';
@@ -63,9 +72,13 @@ export function validateEntry(e) {
       throw new SourceDocError('CONTENT_IN_RECORD', `field "${c}" of "${e.name}" is multi-line, contains "|" or exceeds ${MAX_FIELD} characters; records hold references only`);
     }
   }
-  if (!/^[0-9a-f]{64}$/.test(e.sha256)) throw new SourceDocError('BAD_ENTRY', `sha256 of "${e.name}" is not 64 lowercase hex`);
-  if (!Number.isInteger(Number(e.size)) || Number(e.size) < 0) throw new SourceDocError('BAD_ENTRY', `size of "${e.name}" is not a byte count`);
-  checkSize(Number(e.size));
+  const failure = isFailureRow(e); // only a failure report may state a field as unknown; a verified entry never may
+  if (!/^[0-9a-f]{64}$/.test(e.sha256) && !(failure && e.sha256 === UNKNOWN_SHA)) throw new SourceDocError('BAD_ENTRY', `sha256 of "${e.name}" is not 64 lowercase hex`);
+  if (failure && e.size === UNKNOWN_SIZE) { /* unknown size of an unobtained original */ }
+  else {
+    if (!/^\d+$/.test(String(e.size))) throw new SourceDocError('BAD_ENTRY', `size of "${e.name}" is not a byte count`);
+    checkSize(Number(e.size));
+  }
   if (!CLASSES.includes(e.class)) throw new SourceDocError('BAD_ENTRY', `class "${e.class}" not one of ${CLASSES.join(', ')}`);
   if (!STATUSES.includes(e.status)) throw new SourceDocError('BAD_ENTRY', `status "${e.status}" not one of ${STATUSES.join(', ')}`);
   if (e.status === 'PRESERVED' || e.status === 'STORED') {

@@ -32,7 +32,7 @@
 ## 4. Handoffs and intake
 
 - **Principle.** Hand over outcomes, evidence and limits, not scripts. Choose one handoff, never both: rationale and optional advancement phrase for a ready item; or one copy-ready prompt for a justified bounded first action (outcome, evidence, authority, stop). None for speculation; one question for consequential choices.
-- **Principle.** Every creation, modification, adaptation or update instruction, prompt, assignment and handoff must explicitly repeat: at or below 8,000 characters, spaces included.
+- **Principle.** Only work that creates, modifies, adapts or updates Project Instructions (mixed included) repeats: at or below 8,000 characters, spaces included. Omit it elsewhere.
 - **Principle.** First check whether an existing item already owns the outcome; update, not duplicate. Failed ownership lookup leaves ownership unknown: investigate or draft intake, don't implement. Intake does not authorize implementation unless you say so. Later defects need linked corrections; don't reopen closed items.
 - **Principle.** Prepare bounded assignment context in durable records before work starts, never barring authoritative sources. Send substantial discovery to bounded packets returning exact quotations and source references apart from inference; the coordinator judges sufficiency. Match model and effort to research, execution and verification by whole-path cost; escalate on evidence.
 - **Principle.** Record authorized deferred work with owner, start condition and completion evidence; deferral waives nothing.
@@ -60,4 +60,4 @@
 
 ## Next step
 
-Use your-first-bellman-backup.md with the five documents. Keep Project Instructions at or below 8,000 characters, spaces included; repeat it in every later assignment. Installing is not adapting or accepting.
+Use your-first-bellman-backup.md with the five documents. Keep Project Instructions at or below 8,000 characters, spaces included; repeat it only when changing them. Installing is not adapting or accepting.

@@ -30,7 +30,7 @@ Gather these. Missing items do not stop the exercise; they are reported as gaps 
 
 ---- PROMPT START ----
 Reconcile my project's exact current Project Instructions and companion source files with the latest merged, independently reviewed and verified upstream genericized methodology (repository LouPineWays/Loop-Dee-Loup-Public). This is a read-only comparison and document-preparation assignment.
-The complete Project Instructions must be at or below 8,000 characters, including spaces, headings, punctuation, Markdown syntax and all line breaks, including the final newline where present. Every applicable creation, modification, adaptation or update instruction, prompt, assignment and handoff must explicitly repeat this maximum. Companion source files are uncapped. Use companions to keep necessary detail.
+The complete Project Instructions must be at or below 8,000 characters, including spaces, headings, punctuation, Markdown syntax and all line breaks, including the final newline where present. Every instruction, prompt, assignment or handoff that requires creating, modifying, adapting or updating Project Instructions must explicitly repeat this maximum, including a mixed assignment; reading, referencing, applying, no-change, unrelated, review, report and companion-only work omit it. Companion source files are uncapped. Use companions to keep necessary detail.
 
 Intended outcome: consistent underlying methodology with legitimate project-specific adaptation, not identical instructions across projects. Preserve my project's objectives, values, required capabilities, authority boundaries, accepted decisions and completed work.
 
