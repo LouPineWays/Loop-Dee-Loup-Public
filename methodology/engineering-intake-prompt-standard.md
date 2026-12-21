@@ -18,7 +18,7 @@ _[Choice: if your next step is simply to tell the engineer to advance a ready it
 
 ## Project Instructions assignments
 
-The complete genericized Project Instructions must be at or below 8,000 characters, spaces included, counting all headings, punctuation, Markdown and line breaks (including the final newline). Every future instruction, prompt or assignment to create, modify, adapt or update them must explicitly repeat this maximum. Companion documents have no such cap. Include the explicit maximum in later engineering handoffs as well; a reference alone is insufficient.
+The complete genericized Project Instructions must be at or below 8,000 characters, spaces included, counting all headings, punctuation, Markdown and line breaks (including the final newline). Every future instruction, prompt or assignment that requires creating, modifying, adapting or updating them must explicitly repeat this maximum, in full, including a mixed assignment that does so among other work. No other work repeats it: reading, referencing or applying them, no-change, unrelated engineering or creative work, reviews, reports, handoffs that do not require changing them, and work that changes only companion files omit it. Companion documents have no such cap. A handoff that requires such a change includes the explicit maximum; a reference alone is insufficient there.
 
 ## Default handoff shape
 

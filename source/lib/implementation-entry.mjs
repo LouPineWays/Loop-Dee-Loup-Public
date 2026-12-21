@@ -6,6 +6,7 @@ import { join, resolve, relative, isAbsolute, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { parsePlan, cpState, parseChain, planHeadingCount, PLAN_HEADING_REASON, mergeRecords } from './checkpoint.mjs';
+import { parentAuthority } from './parent-map.mjs';
 import { claimRefs, prsFor, decideClaim, createdPrTarget, multiAllowance, branchIntegrated } from './claim.mjs';
 import { redactSecrets } from './redact.mjs';
 import { ghPages } from './gh-pages.mjs';
@@ -99,6 +100,33 @@ export function restIssueCreate(args, ctx = {}) {
   if (!ok) return false;
   try { return typeof ctx.slug === 'function' && ctx.slug().toLowerCase() === m[1].toLowerCase(); } catch { return false; }
 }
+// Issue #452: a read that redirects its output into the session scratch area is still a read. The hold exists to stop writes to the checkout and implementation under an unreleased plan; a file under the
+// OS temporary directory that is outside every checkout cannot change tracked content. Only an absolute, `..`-free target qualifies, resolved through any existing symlink (so a link cannot lead back into the
+// checkout), and never the guard's own hint directory. Each redirect must qualify; the command left of it is judged on its own.
+const SCRATCH_REDIRECT = /^([\s\S]*?)\s+>>?\s*("[^"$`\\\n\r]*"|'[^'\n\r]*'|[^\s"';&|<>`$()\\*?\[\]{}~]+)((?:\s+2>&1)?)\s*$/;
+// Another checkout or bare repository under the temporary directory is not scratch: any ancestor of the target below tmpdir that holds `.git` (or is a bare git dir) refuses it.
+function insideGitWorktree(tmp, actual) {
+  for (let d = dirname(actual); d !== tmp && d !== dirname(d); d = dirname(d)) if (existsSync(join(d, '.git')) || existsSync(join(d, 'HEAD')) && existsSync(join(d, 'objects'))) return true;
+  return false;
+}
+export function scratchTarget(raw, ctx = {}) {
+  const t = /^"(.*)"$/s.exec(raw)?.[1] ?? /^'(.*)'$/s.exec(raw)?.[1] ?? raw;
+  if (!isAbsolute(t) || t.split(/[\\/]/).includes('..') || !ctx.root) return false;
+  try {
+    const tmp = realpathSync(tmpdir()), actual = canonicalTarget(resolve(t));
+    return inside(tmp, actual) && actual !== tmp && !inside(realpathSync(ctx.root()), actual) && !inside(join(tmp, 'ldl-entry-sessions'), actual) && !insideGitWorktree(tmp, actual);
+  } catch { return false; }
+}
+// A body-only Issue edit may name the body file (`-F body=@FILE`, gh reads it) instead of hand-escaped JSON, and may carry gh's own `--jq` filter; nothing else.
+function issueBodyPatch(args) {
+  if (!/^repos\/[\w.-]+\/[\w.-]+\/issues\/\d+$/.test(args[0] || '')) return false;
+  let rest = args.slice(1);
+  if (['--jq', '-q'].includes(rest.at(-2)) && rest.at(-1) !== undefined) rest = rest.slice(0, -2);
+  if (!(rest[0] === '-X' && rest[1] === 'PATCH' || rest[0] === '--method' && rest[1] === 'PATCH')) return false;
+  rest = rest.slice(2);
+  if (rest.length === 2 && rest[0] === '--input') { try { const j = JSON.parse(readFileSync(rest[1], 'utf8')); return Object.keys(j).length === 1 && typeof j.body === 'string'; } catch { return false; } }
+  return rest.length === 2 && ['-F', '--field'].includes(rest[0]) && /^body=@(?!-$)[^\s@].*$/.test(rest[1]);
+}
 export function operation(payload, ctx = {}) {
   const name = payload?.tool_name, input = payload?.tool_input || {};
   if (safeTools.has(name)) return { kind: 'read' };
@@ -121,6 +149,8 @@ export function operation(payload, ctx = {}) {
   const cd = CD.exec(command);
   let cdRoot = false;
   if (cd && ctx.root && sameDir(ctx, cd[1] ?? cd[2] ?? cd[3])) { command = cd[4]; cdRoot = isAbsolute(cd[1] ?? cd[2] ?? cd[3]); } // only an ABSOLUTE target fixes where the shell runs; a relative one (`cd .`) is judged against the hook's directory, which may not be the shell's (review of #436, B1')
+  { const sr = SCRATCH_REDIRECT.exec(command);
+    if (sr && scratchTarget(sr[2], ctx)) { const inner = operation({ ...payload, tool_input: { ...input, command: sr[1] + sr[3] } }, ctx); if (inner.kind === 'read') return { ...inner, cdRoot: inner.cdRoot || cdRoot }; } }
   // Maintenance segments (intake `gh issue create`, planning, status publication) are exempt individually, so a sequence of reads and maintenance forms, or one with a trailing
   // `2>&1`, is no more than its parts (observed: `gh issue create ... 2>&1` was held for the redirect alone).
   { const segs = readSegments(command);
@@ -146,7 +176,16 @@ export function operation(payload, ctx = {}) {
     // Issue #387: the display flags agents actually use (`cat -A|-n`, `head|tail -n N`, `-N`); none writes.
     if (c === 'cat' && a.slice(1).every((x) => !x.startsWith('-') || /^-[AbnsETv]+$/.test(x))) return { kind: 'read' };
     if (['head', 'tail'].includes(c)) { let ok = true; const r = a.slice(1); for (let k = 0; k < r.length; k++) { if (/^-[nc]$/.test(r[k]) && /^\+?\d+$/.test(r[k + 1] || '')) k++; else if (/^-\d+$/.test(r[k]) || !r[k].startsWith('-')) continue; else { ok = false; break; } } if (ok) return { kind: 'read' }; }
-    if (c === 'grep' && sub !== undefined && a.slice(1).every((x) => !x.startsWith('-') || /^-(?:[nilcEFHvwxsqoIe]+|[ABC]\d+)$/.test(x))) return { kind: 'read' }; // pattern and files only; grep has no write form here
+    if (c === 'grep' && sub !== undefined && a.slice(1).every((x) => !x.startsWith('-') || /^-(?:[nilcEFHvwxsqoIerR]+|[ABC]\d+)$/.test(x))) return { kind: 'read' }; // pattern and files only; grep has no write form here
+    // Issue #452: hashing a file the session received is the first step of source capture and writes nothing. Paths only; no option can name an output.
+    if (c === 'sha256sum' && a.length >= 2 && plainPaths(a.slice(1))) return { kind: 'read' };
+    if (c === 'shasum' && a.length >= 4 && a[1] === '-a' && ['1', '256', '512'].includes(a[2]) && plainPaths(a.slice(3))) return { kind: 'read' };
+    // The source helper's inspection commands (hash, list, verify) read files and write nothing; `store` writes tracked checkout content and is not among them (capture goes through `lib/source-capture.mjs`).
+    if (c === 'node' && /^(?:\.\/)?lib\/source-docs\.mjs$/.test(sub || '') && ((args[0] === 'hash' && args.length === 2 && plainPaths(args.slice(1))) || (args[0] === 'list' && args.length === 1) || (args[0] === 'verify' && (args.length === 3 || args.length === 4) && plainPaths(args.slice(1))))) return { kind: 'read' };
+    // Issue #452 (observed: a fresh recovery session was held at the first container inspection): selective, stdout-only inspection of a preserved container. Member listing and member-to-stdout only;
+    // extraction to disk (`unzip FILE`, `-d`, `tar -x`) and every other flag stay held. Writes nothing; the bytes a session reads are bounded by what it pipes through `head`/`wc`.
+    if (c === 'unzip' && ((['-l', '-Z1', '-Zl'].includes(a[1]) && a.length === 3) || (a[1] === '-p' && a.length >= 4)) && plainPaths(a.slice(2))) return { kind: 'read' };
+    if (c === 'tar' && ((['-tf', '-tvf'].includes(a[1]) && a.length === 3) || (['-xOf', '-Oxf'].includes(a[1]) && a.length >= 3)) && plainPaths(a.slice(2)) && !a[2].includes(':') && a.slice(2).every((x) => !/\.\.(?:\/|$)/.test(x))) return { kind: 'read' }; // a `host:path` archive name would make tar open a remote shell
     if (c === 'echo' && a.length >= 1) return { kind: 'read' }; // words only: the tokenizer already refuses redirection and substitution
     if (c === 'wc' && a.slice(1).every((x) => !x.startsWith('-') || /^-[lwcmL]+$/.test(x))) return { kind: 'read' };
     if (c === 'sed' && sub === '-n' && args.length >= 1 && /^\d+(?:,\d+|,\$)?p$/.test(args[0]) && plainPaths(args.slice(1))) return { kind: 'read' }; // print-only line range; no -i, no w/e commands
@@ -171,6 +210,13 @@ export function operation(payload, ctx = {}) {
       if (['checkpoint', 'claim'].includes(args[0]) && /^\d+$/.test(args[1] || '') && (args.length === 2 || (args[0] === 'checkpoint' && args.length === 4 && args[2] === '--changes'))) return { kind: 'maintenance' };
       if (args[0] === 'checkpoint' && args.length === 3 && args[1] === '--pr' && /^\d+$/.test(args[2])) return { kind: 'maintenance' };
       if (args[0] === 'enter') return { kind: 'maintenance' };
+      // Issue #364: `slot` writes only a Child's own slot chain (`claim/slot-P-N`: owner, attempt, handback) and reads live state; it releases, opens and closes nothing, like `claim`. A read form changes nothing.
+      if (args[0] === 'slot' && /^[1-9]\d*$/.test(args[1] || '')) {
+        const rest = args.slice(2), val = new Set(['--child', '--session', '--branch', '--attempt', '--output', '--pr', '--paths', '--inputs']), bare = new Set(['--peek', '--status', '--replace', '--return', '--fail']);
+        const seen = []; let ok = true;
+        for (let i = 0; i < rest.length; i++) { const f = rest[i]; if (bare.has(f)) seen.push(f); else if (val.has(f) && i + 1 < rest.length && !rest[i + 1].startsWith('--') && /^[\w.\/,:@-]+$/.test(rest[i + 1])) { seen.push(f); i++; } else ok = false; }
+        if (ok && new Set(seen).size === seen.length && !(seen.includes('--return') && seen.includes('--fail'))) return { kind: seen.includes('--status') || seen.includes('--peek') ? 'read' : 'maintenance' };
+      }
       // Issue #444: naming the branch for an existing claim is the same ownership record as `claim N`; `claim --check` without `--report` only lists duplicates. Neither releases or authorizes anything.
       if (args[0] === 'claim' && /^\d+$/.test(args[1] || '') && args.length === 4 && args[2] === '--branch' && /^[A-Za-z0-9][\w.\/-]*$/.test(args[3]) && !/\.\.|\/\/|\/$|\.lock$/.test(args[3])) return { kind: 'maintenance' };
       if (args[0] === 'claim' && args[1] === '--check' && (args.length === 2 || (args.length === 3 && /^\d+$/.test(args[2])))) return { kind: 'read' };
@@ -211,9 +257,7 @@ export function operation(payload, ctx = {}) {
     // milestone, `@file` field or other repository. It conveys no execution authority (the same status as `gh issue create` above).
     if (c === 'gh' && sub === 'api' && restIssueCreate(args, ctx)) return { kind: 'maintenance' };
     // Body-only publication/planning. Validate the input, never exempt arbitrary API writes.
-    if (c === 'gh' && sub === 'api' && /^repos\/[\w.-]+\/[\w.-]+\/issues\/\d+$/.test(args[0] || '') && args.length === 5 && args[1] === '-X' && args[2] === 'PATCH' && args[3] === '--input') {
-      try { const j = JSON.parse(readFileSync(args[4], 'utf8')); if (Object.keys(j).length === 1 && typeof j.body === 'string') return { kind: 'maintenance' }; } catch { /* not a safe exception */ }
-    }
+    if (c === 'gh' && sub === 'api' && issueBodyPatch(args)) return { kind: 'maintenance' };
   }
   const pr = createdPrTarget(name, input);
   return { kind: 'implementation', issues: pr?.issues || [], branch: pr?.branch || null, verification: verificationRun(command), cdRoot };
@@ -531,7 +575,15 @@ export function gatherEntry(n, { io, branch, sourceBranch = branch, root, sessio
   const identity = () => { login ??= io.api('user').login; if (!login) throw new Error('unavailable authenticated identity'); return login; };
   // A checkpoint on the append-only chain always supersedes legacy comments; no need to read them again.
   const checkpoints = cpState(chain, 1).state !== 'none' ? chain : mergeRecords(decode(io.api(`repos/${repo}/issues/${n}/comments?per_page=100`, true), identity()), chain);
-  if (!discover) return { issue, repo, branch, root, session, discovered: false, tip: null, prs, associated: [], pr: null, cp2: { state: 'none' }, checkpoints };
+  // Issue #252: an Issue with no plan and no Checkpoint 1 of its own may be an Engineering Child of a Parent whose released plan maps it. Authority is then the Parent's released plan, the mapping and
+  // assignment as they read NOW, and verified prerequisites (lib/parent-map.mjs parentAuthority, the one decision landing and PR discovery share). An Issue with its own plan or record keeps its own lifecycle.
+  let parentAuth = null;
+  if (cpState(checkpoints, 1).state === 'none' && planHeadingCount(issue.body) === 0) {
+    const chainFor = (m) => { const line = io.git('ls-remote', '--heads', 'origin', `refs/heads/ckpt/issue-${m}`).split('\n').filter(Boolean)[0]; const c = parseChain(line ? io.object(line.split(/\s+/)[0]) : ''); return cpState(c, 1).state !== 'none' ? c : mergeRecords(decode(io.api(`repos/${repo}/issues/${m}/comments?per_page=100`, true), identity()), c); };
+    try { parentAuth = parentAuthority({ child: n, io: { base: () => io.api(`repos/${repo}`).default_branch, get: (q) => io.api(`repos/${repo}/${q}`), list: (q) => io.api(`repos/${repo}/${q}${q.includes('?') ? '&' : '?'}per_page=100`, true), records: (m) => (m === n ? checkpoints : chainFor(m)) } }); } catch { parentAuth = null; }
+    if (parentAuth && !parentAuth.applies) parentAuth = null;
+  }
+  if (!discover) return { issue, repo, branch, root, session, discovered: false, tip: null, prs, associated: [], pr: null, cp2: { state: 'none' }, checkpoints, parentAuth };
   let tip = null;
   if (refs.has(cl)) { const lines = io.object(refs.get(cl)).split('\0').map((x) => x.trim()).filter(Boolean); tip = JSON.parse(lines.at(-1)); if (tip?.type !== 'claim' || tip.issue !== n || !['held', 'released'].includes(tip.state) || (tip.branch != null && typeof tip.branch !== 'string')) throw new Error('malformed claim'); }
   const associated = prs.filter((p) => (p.headRef === branch || p.headRef === sourceBranch)).flatMap((p) => claimRefs(p.body));
@@ -548,7 +600,7 @@ export function gatherEntry(n, { io, branch, sourceBranch = branch, root, sessio
     if (ref) { io.object(ref); branchAt = Number(io.git('show', '-s', '--format=%ct', ref)) * 1000; try { io.git('merge-base', '--is-ancestor', ref, 'HEAD'); adopts = true; } catch { adopts = false; }
       integrated = tip.state === 'held' && tip.owner !== session && branchIntegrated(tip.branch, root); }
   }
-  return { issue, repo, branch, root, session, discovered: true, tip, prs, associated: [...new Set(associated)], pr, cp2, checkpoints, branchAt, adopts, integrated };
+  return { issue, repo, branch, root, session, discovered: true, tip, prs, associated: [...new Set(associated)], pr, cp2, checkpoints, branchAt, adopts, integrated, parentAuth };
 }
 
 // `reasons` are authorization facts and the only thing that holds an operation: the applicable plan is missing, ambiguous, invalid or changed, or Checkpoint 1 is not released for it. `notes` are
@@ -557,6 +609,11 @@ export function gatherEntry(n, { io, branch, sourceBranch = branch, root, sessio
 export function entryDecision(s, { expectedPlan = null } = {}) {
   const plan = parsePlan(s.issue.body), cp = cpState(s.checkpoints, 1), reasons = [], notes = [];
   const phase = /\*\*Applicable phase:\*\*\s*([^\n]+)/i.exec(plan.text || '')?.[1]?.trim() || 'current engineering plan';
+  const via = s.parentAuth?.applies ? s.parentAuth : null; // Issue #252: a mapped Engineering Child is entered through its Parent's released plan
+  if (via) {
+    if (!via.ok) reasons.push(...via.reasons.map((r) => `Parent #${via.parent ?? '?'} mapping: ${r}`), `next (engineering's, not a founder question): the Child is entered only under its Parent's released plan; if the mapping or an assignment changed, engineering re-presents the Parent plan (\`node reboot.mjs checkpoint ${via.parent ?? '<Parent>'}\`); if a prerequisite is not complete, work its Child first`);
+    else notes.push(`covered by Parent #${via.parent}'s released plan ${String(via.plan).slice(0, 12)} through its verified Child mapping; this Child's PR still stops at its own Checkpoint 2`);
+  } else {
   if (planHeadingCount(s.issue.body) !== 1) reasons.push(PLAN_HEADING_REASON);
   if (!plan.ok) reasons.push(`invalid plan: ${plan.errors.join('; ')}`);
   if (expectedPlan && expectedPlan !== plan.hash) reasons.push('the applicable plan changed since assignment; review/reconstruct its identity');
@@ -567,6 +624,7 @@ export function entryDecision(s, { expectedPlan = null } = {}) {
     // Issue #387 (2026-11-30 incident): a plan edited after its release held every operation, the repair included, and the text named no repair. Name it; no authority, state or command is added.
     if (cp.state === 'released' && cp.rec?.plan && plan.hash) reasons.push(`the plan was edited after its release. Choose the route yourself; this is not a question for the founder: if the edit is yours or unintended, restore the Issue plan text to ${cp.rec.plan}; otherwise, or when you cannot tell who made it, present the live plan with \`node reboot.mjs checkpoint ${s.issue.number}\` (always permitted; it records the plan as awaiting and releases nothing). The permitted edit is \`gh api repos/OWNER/REPO/issues/${s.issue.number} -X PATCH --input FILE\` with FILE exactly {"body": "..."} written with the Write tool (a \`-F body=@FILE\` form, another field or another endpoint stays held). Only the release of the plan is the founder's; other permitted work continues meanwhile`);
   }
+  } // end: an Issue entered under its own plan
   if (s.issue.state !== 'open') notes.push('owning Issue is not open');
   if (cp.rec?.campaign) notes.push('this is a Campaign record: ordinary session entry does not replace its activated driver authority');
   if (s.discovered !== false) {
@@ -577,7 +635,7 @@ export function entryDecision(s, { expectedPlan = null } = {}) {
     const cl = decideClaim({ n: s.issue.number, me: s.session, now: Date.now(), tip: s.tip, prs: s.prs, branch: s.branch, branchAt: s.branchAt, adopts: s.adopts, integrated: !!s.integrated });
     if (cl.outcome === 'HELD') notes.push(cl.next);
   }
-  return { allowed: !reasons.length, state: reasons.length ? 'ENTRY_HELD' : 'ENTRY_ALLOWED', issue: s.issue.number, repo: s.repo, phase, plan: plan.hash, checkpoint: cp.state, checkpointPlan: cp.rec?.plan || null, preCodeAuthorized: cp.state === 'released' && cp.rec?.plan === plan.hash && plan.ok, branch: s.branch, pr: s.pr ? { number: s.pr.number, head: s.pr.head } : null, checkpoint2: s.pr ? s.cp2.state : null, reasons, notes, limits: 'Shared-identity authorization assertions and check-to-action races remain. No checkpoint release is granted.' };
+  return { allowed: !reasons.length, state: reasons.length ? 'ENTRY_HELD' : 'ENTRY_ALLOWED', issue: s.issue.number, repo: s.repo, phase: via ? `Child of Parent #${via.parent}` : phase, plan: via ? via.plan : plan.hash, checkpoint: via ? (via.ok ? 'released (Parent plan)' : 'not covered by the Parent plan') : cp.state, checkpointPlan: via ? via.plan : cp.rec?.plan || null, preCodeAuthorized: via ? via.ok : cp.state === 'released' && cp.rec?.plan === plan.hash && plan.ok, branch: s.branch, pr: s.pr ? { number: s.pr.number, head: s.pr.head } : null, checkpoint2: s.pr ? s.cp2.state : null, reasons, notes, limits: 'Shared-identity authorization assertions and check-to-action races remain. No checkpoint release is granted.' };
 }
 export function checkEntry(n, { io = entryIO(), branch, root, session = 'session', sourceBranch, expectedPlan, discover = false } = {}) {
   const started = performance.now(); let s, d;

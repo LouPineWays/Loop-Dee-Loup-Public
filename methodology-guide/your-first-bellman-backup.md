@@ -21,7 +21,7 @@ The documents in `methodology/` and `methodology-guide/` were written for a larg
 
 ---- PROMPT START ----
 Let's perform a Bellman Backup to adapt this methodology to my project.
-The complete genericized Project Instructions must be at or below 8,000 characters, spaces included, counting all headings, punctuation, Markdown and line breaks (including the final newline). Every future instruction, prompt or assignment to create, modify, adapt or update them must explicitly repeat this maximum. Companion documents have no such cap.
+The complete genericized Project Instructions must be at or below 8,000 characters, spaces included, counting all headings, punctuation, Markdown and line breaks (including the final newline). Every future instruction, prompt or assignment that requires creating, modifying, adapting or updating them must explicitly repeat this maximum, in full, including a mixed assignment that does so among other work. No other work repeats it: reading, referencing or applying them, no-change, unrelated engineering or creative work, reviews, reports, handoffs that do not require changing them, and work that changes only companion files omit it. Companion documents have no such cap.
 I want to learn how Bellman Backup works by doing one with you, using my actual project as the example.
 Start by briefly explaining the purpose of Bellman Backup: working backward from a worthwhile outcome to determine what is genuinely necessary to achieve it.
 Guide me through these questions:
@@ -43,7 +43,7 @@ Separate my stated requirements from preferences, your suggestions, and your inf
 Preserve the transferable principles of Semantic Engineering while aligning project-specific guidance with my actual values, requirements, authority boundaries, and desired outcomes.
 Show me the important adaptations and any unresolved decisions before treating the revised methodology as accepted.
 Keep routine in-scope technical choices (the next authorized trial, sequencing, corrections, evidence handling) with engineering; keep consequential intent, my own review points and acceptance with me. Treat technical approval as evidence, not as my review or acceptance. Use only the review points my project actually has and add no stage.
-The complete adapted Project Instructions must be at or below 8,000 characters, spaces included, counting headings, punctuation, Markdown syntax and line breaks; companion documents have no such cap. Every future instruction, prompt or assignment to create, modify, adapt or update genericized Project Instructions must explicitly repeat this maximum.
+The complete adapted Project Instructions must be at or below 8,000 characters, spaces included, counting headings, punctuation, Markdown syntax and line breaks; companion documents have no such cap. Repeat this maximum, in full, only in an instruction, prompt, assignment or handoff that requires creating, modifying, adapting or updating genericized Project Instructions, including a mixed assignment; omit it from reading, referencing, applying, no-change, unrelated, review, report and companion-only work.
 Treat this exercise and generated handoffs as proposals, not operative assignments to create Issues, post reports or perform other persistent external writes. Preserve valid separately granted authority, standing grants and already-assigned continuation within scope and checkpoints; do not invent reapproval.
 Do not modify unrelated project code or assume this exercise authorizes engineering implementation.
 ---- PROMPT END ----

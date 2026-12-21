@@ -140,8 +140,9 @@ const run = (cmd, args, o = {}) => execFileSync(cmd, args, { encoding: 'utf8', s
 const IDENT = ['-c', 'user.name=reboot', '-c', 'user.email=reboot@users.noreply.github.com'];
 export const sessionId = (flag) => flag || process.env.CLAUDE_CODE_SESSION_ID || process.env.CODEX_SESSION_ID || process.env.CLAUDE_CODE_REMOTE_SESSION_ID || `local:${process.pid}`;
 
-export function claimTip(n, cwd) {
-  const ref = `${CLAIM_PREFIX}${n}`, g = (...a) => run('git', ['-C', cwd, ...a]);
+// Generic one-ref chain (Issue #364): `claimTip`/`claimPush` and the Child slot chains (lib/child-slots.mjs) share the same fast-forward pattern.
+export function refTip(ref, cwd) {
+  const g = (...a) => run('git', ['-C', cwd, ...a]);
   const line = g('ls-remote', '--heads', 'origin', `refs/heads/${ref}`);
   if (!line) return { sha: null, tip: null };
   g('fetch', '--quiet', 'origin', `+refs/heads/${ref}:refs/remotes/origin/${ref}`);
@@ -149,6 +150,13 @@ export function claimTip(n, cwd) {
   let tip = null; try { tip = JSON.parse(g('log', '-1', '--format=%B', sha)); } catch { /* unreadable tip: treated as no live claim, a visible choice below */ }
   return { sha, tip };
 }
+export function refPush(ref, parent, record, cwd) { // fast-forward only: the remote accepts exactly one of several simultaneous pushes
+  const tree = run('git', ['-C', cwd, 'mktree'], { input: '' });
+  const sha = run('git', ['-C', cwd, ...IDENT, 'commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', JSON.stringify(record)]);
+  run('git', ['-C', cwd, 'push', '-q', 'origin', `${sha}:refs/heads/${ref}`]);
+  return sha;
+}
+export const claimTip = (n, cwd) => refTip(`${CLAIM_PREFIX}${n}`, cwd);
 // Commit time (ms) of the remote branch tip, or null when the branch is not on the remote (an unpushed branch is not durable work).
 export function branchTipTime(branch, cwd) {
   if (!branch) return null;
@@ -169,12 +177,7 @@ export function branchAdopts(mine, claimed, cwd) {
     try { g('merge-base', '--is-ancestor', theirs, ours); return true; } catch { return false; }
   } catch { return false; }
 }
-export function claimPush(n, parent, record, cwd) { // fast-forward only: the remote accepts exactly one of several simultaneous pushes
-  const tree = run('git', ['-C', cwd, 'mktree'], { input: '' });
-  const sha = run('git', ['-C', cwd, ...IDENT, 'commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', JSON.stringify(record)]);
-  run('git', ['-C', cwd, 'push', '-q', 'origin', `${sha}:refs/heads/${CLAIM_PREFIX}${n}`]);
-  return sha;
-}
+export const claimPush = (n, parent, record, cwd) => refPush(`${CLAIM_PREFIX}${n}`, parent, record, cwd);
 
 // Live open PRs [{number, createdAt, headRef, head, body}]. `LDL_CLAIM_PRS_FILE` is a test seam (a JSON file in the same shape); never set in production.
 export function livePrs({ repo, cwd = process.cwd() } = {}) {
