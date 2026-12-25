@@ -223,6 +223,7 @@ I'm still working on the more advanced diagnostics.
 
 ## See it in Action
 
+- [I Built a Vibecoding Methodology Twice. Round Two Made This Video.](https://www.youtube.com/watch?v=ZfZPFLedZ7o) — The story of why I discarded an engineering system that was getting real work done, how its complexity turned me into a techno babysitter, and what I changed. Includes the limitations of the rebooted system.
 - [Work backward from a decision](backward-plan-exercise.md#a-worked-example-invented-to-show-the-shape). This example is fictional.
 - [One small change, three fresh AI sessions](IN-ACTION.md). We asked a word counter to read from a pipe. Here's what went wrong and what worked.
 
