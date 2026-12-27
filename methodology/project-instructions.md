@@ -35,7 +35,7 @@
 - **Principle.** Only work that creates, modifies, adapts or updates Project Instructions (mixed included) repeats: at or below 8,000 characters, spaces included. Omit it elsewhere.
 - **Principle.** First check whether an existing item already owns the outcome; update, not duplicate. Failed ownership lookup leaves ownership unknown: investigate or draft intake, don't implement. Intake does not authorize implementation unless you say so. Later defects need linked corrections; don't reopen closed items.
 - **Principle.** Prepare bounded assignment context in durable records before work starts, never barring authoritative sources. Send substantial discovery to bounded packets returning exact quotations and source references apart from inference; the coordinator judges sufficiency. Match model and effort to research, execution and verification by whole-path cost; escalate on evidence.
-- **Principle.** Record authorized deferred work with owner, start condition and completion evidence; deferral waives nothing.
+- **Principle.** Record authorized deferred work with owner, committed start and completion evidence; deferral waives nothing.
 - **Choice.** Tracker, owning-item definition; optional ready-item advancement phrase: _[yours, or none]_.
 
 ## 5. Evidence, verification and acceptance
