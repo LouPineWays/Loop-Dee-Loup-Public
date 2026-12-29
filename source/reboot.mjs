@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { redactSecrets } from './lib/redact.mjs';
 import { ghPages } from './lib/gh-pages.mjs';
+import { foreignOwners } from './lib/reference.mjs'; // Issue #526
 import { parseChildField, checkMapping, recheckMapping, readFacts, readDone, prChild, childStates, dependsOn, parentAuthority, parentReleaseAuthority, childAuthority, rootRelease, coverage, branchHolds, branchIds, replacementStanding, standingStates } from './lib/parent-map.mjs';
 import { ancestorPrHolds, decideSlot, reserveSlot, closeSlot, slotTip, slotPrs, slotSummary, EXIT_SLOT_HELD } from './lib/child-slots.mjs';
 import { classifyFailure, escalationClass } from './lib/fault.mjs';
@@ -1373,7 +1374,8 @@ export const landIo = () => {
         const waveHold = st('wave members', () => waveHoldReasons(prRecs, n));
         // Issue #506: an open PR for the root or a branch above a nested leaf holds it here too.
         for (const [i, pa] of Object.entries(parentAuth)) if (pa.ok && pa.mapping?.terms) waveHold.push(...ancestorPrHolds({ mapping: pa.mapping, parent: pa.parent, child: Number(i), pr: n, open: st('open PRs above the nested leaf', () => pages('pulls?state=open')) }));
-        checkpoint = st('checkpoint gate evaluation', () => landGate({ body, prRecords: prRecs, issueRecords: issueRecs, descends, head, recordIssues, protectedFiles, parentAuth, waveHold }));
+        const foreign = recordAssoc(body, recordIssues) !== null || /^reboot\/issue-\d+$/.test(raw.head.ref || '') ? [] : st('owners in another repository', () => foreignOwners({ body, slug: slug(), pr: Number(n), get: (p) => JSON.parse(run('gh', ['api', p])), list: (p) => ghPages((q, ...a) => run('gh', ['api', q, ...a]), p) })); // Issue #526
+        checkpoint = st('checkpoint gate evaluation', () => landGate({ body, prRecords: prRecs, issueRecords: issueRecs, descends, head, recordIssues, protectedFiles, parentAuth, waveHold, foreign }));
       } catch (e) { checkpoint = checkpointReadFailure(e); }
       let duplicates; // Issue #297: a PR that is not the earliest PR for an Issue it implements is refused; unknown is not passing
       try { duplicates = { reasons: landDuplicateReasons(Number(n), liveDuplicates()) }; } catch { duplicates = { reasons: ['open PRs could not be listed to check for duplicate implementation PRs (unknown is not passing)'] }; }

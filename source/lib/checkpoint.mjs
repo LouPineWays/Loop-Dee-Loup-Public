@@ -574,7 +574,9 @@ export function releaseCheck({ n, cp, by, current, corrections, ref, scope: rele
   // exists) and be unchanged. Checkpoint 1: the plan hash equals the plan as it stands (an Issue: single-PR plan; a Campaign: its own plan).
   // Checkpoint 2: the PR implements the Issue the kickoff names and its head equals the head held (a moved head is re-held, not released).
   const kick = advancement(by)?.kind === 'kickoff';
-  const scope = !kick ? [] : n === 1 ? kickoffScope({ by, ref, scope: scopeForRelease({ cp, current }), campaign: !!cp.rec?.campaign, mapped: current?.mapped }) : kickoff2Scope({ by, issues: current?.issues });
+  // Issue #526: a PR with no Issue in this repository answers to its own number and to no other.
+  const own = current?.issues?.length ? current.issues : [cp.rec?.pr].filter(Boolean);
+  const scope = !kick ? [] : n === 1 ? kickoffScope({ by, ref, scope: scopeForRelease({ cp, current }), campaign: !!cp.rec?.campaign, mapped: current?.mapped }) : kickoff2Scope({ by, issues: own });
   const eligible = kick && cp.state === 'awaiting' && !scope.length;
   const kickoff = eligible && (n === 1 ? !!current?.planHash && cp.rec?.plan === current.planHash : current?.head === cp.rec?.head);
   if (cp.state === 'none') return { ok: false, action: 'refuse', reasons: [`no Checkpoint ${n} is awaiting here`] };
@@ -588,7 +590,7 @@ export function releaseCheck({ n, cp, by, current, corrections, ref, scope: rele
     if (n === 2 && adv.plan) reasons.push('`Proceed with the plan` approves an engineering plan, not the integration of a pull request');
     if (n === 1 && adv.issue !== null && ref != null && adv.issue !== Number(ref)) reasons.push(`the instruction names #${adv.issue}, not Issue #${ref}`);
     if (n === 2 && adv.pr !== null && prNo != null && adv.pr !== Number(prNo)) reasons.push(`the instruction names PR #${adv.pr}, not PR #${prNo}`);
-    if (n === 2 && adv.issue !== null && named.length && !named.includes(adv.issue)) reasons.push(`the instruction names #${adv.issue}, which this PR does not implement`);
+    if (n === 2 && adv.issue !== null && !(named.length ? named : [Number(prNo)]).includes(adv.issue)) reasons.push(`the instruction names #${adv.issue}, which this PR does not implement`);
   }
   if (!kickoff && scope.length && (n === 2 || cp.rec?.plan === current?.planHash)) reasons.push(...scope);
   if (n === 1 && !current?.planHash) reasons.push('the plan no longer validates');
@@ -662,9 +664,9 @@ export function recordAssoc(body, recordIssues) {
 export const recordPrsFor = (prs, issue) => (prs || []).filter((p) => !issueRefs(p.body).length && recordRefs(p.body).length === 1 && recordRefs(p.body)[0] === Number(issue)).map((p) => p.number);
 // Issue #252: parentAuth = {[child]: {applies, ok, reasons, parent, plan}} read live by the caller (lib/parent-map.mjs parentAuthority). A Child whose own Checkpoint 1 is not released is
 // covered only by its Parent's released plan with a mapping that still holds, an unchanged assignment and verified prerequisites; the Child PR keeps its own Checkpoint 2.
-export function landGate({ body, prRecords, issueRecords, descends, head, protectedFiles = [], recordIssues = null, parentAuth = null, waveHold = [] }) {
+export function landGate({ body, prRecords, issueRecords, descends, head, protectedFiles = [], recordIssues = null, parentAuth = null, waveHold = [], foreign = [] }) {
   const impl = issueRefs(body), assoc = recordAssoc(body, recordIssues), refs = impl;
-  if (!refs.length && assoc === null) {
+  if (!refs.length && assoc === null && !foreign.length) { // Issue #526: `foreign` = verified owners in another repository (lib/reference.mjs foreignOwners)
     const loose = recordRefs(body);
     return { reasons: [loose.length ? `the PR body only mentions ${loose.map((i) => `#${i}`).join(', ')} with \`Refs\`, which associates a PR with exactly one open [record] Issue and never authorizes anything (${loose.length > 1 ? 'more than one Issue is referenced' : 'that Issue is not a confirmed open [record] Issue, or another open PR also `Refs` it'}); a session PR must reference its executable Issue (\`Implements|Closes|Fixes|Resolves #N\`) so both founder checkpoints can be checked` : 'the PR body references no Issue (`Implements|Closes|Fixes|Resolves #N`); a session PR must reference its executable Issue so both founder checkpoints can be checked (a `Refs #N` line associates a PR with an open [record] Issue only and never authorizes)'], note: null };
   }
@@ -680,6 +682,7 @@ export function landGate({ body, prRecords, issueRecords, descends, head, protec
     if (unlisted.length) reasons.push(`protected path(s) changed that the Checkpoint 2 report did not list: ${unlisted.join(', ')}${Array.isArray(listed) ? '' : ' (the record carries no list)'}; hold the PR again (\`checkpoint --pr\`) for review`);
   }
   reasons.push(...waveHold);
+  for (const f of foreign) if (!f.ok) reasons.push(`owner ${f.repo}#${f.n}: ${f.why}`);
   const viaParent = [];
   for (const n of refs) {
     if (cpState(issueRecords?.[n], 1).state === 'released') continue;
@@ -690,7 +693,7 @@ export function landGate({ body, prRecords, issueRecords, descends, head, protec
   // A kickoff release of Checkpoint 2 whose report listed the protected paths is the founder authorization `land` needs for exactly those paths (Issue #264,
   // decision 4). Founder decision 2026-11-02 (supersedes the exact-head requirement added in review round 1): a descending head (review corrections inside the authorized scope) keeps the reference; the descends reason above refuses a rewritten branch and the disclosure check refuses any unlisted path and a record with no list. Independent review of the final head is checked by `land` itself.
   const founderRef = pr.state === 'released' && pr.rec.kickoff && protectedFiles.length && !reasons.length && disclosesProtected(pr.rec, protectedFiles) ? `${pr.rec.by} (kickoff release of Checkpoint 2 at ${String(pr.rec.head).slice(0, 8)}, listed paths: ${pr.rec.protectedPaths.join(', ')})` : null;
-  return { reasons, note: pr.state === 'released' ? `Checkpoint 2 released at ${String(pr.rec.head).slice(0, 8)}${viaParent.length ? `; Checkpoint 1 inherited: ${viaParent.join(', ')}` : ''}` : null, founderRef };
+  return { reasons, note: pr.state === 'released' ? `Checkpoint 2 released at ${String(pr.rec.head).slice(0, 8)}${viaParent.length ? `; Checkpoint 1 inherited: ${viaParent.join(', ')}` : ''}${foreign.length ? `; Checkpoint 1 from ${foreign.map((f) => `${f.repo}#${f.n}`).join(', ')}` : ''}` : null, founderRef, ...(foreign.length ? { foreign } : {}) };
 }
 
 // Activation must see the plan the founder released: the Campaign Issue's current plan hash must equal the hash in the released Checkpoint 1 record
