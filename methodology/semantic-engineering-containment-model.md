@@ -5,6 +5,8 @@
 > _Derived from a source document identified by SHA-256 prefix `1340543567ca51ba` (provenance only; nothing reads it)._
 >
 > _Action-level harness wording was reconciled from a later source, SHA-256 prefix `222b88fe004ab3f3` (provenance only; nothing reads it)._
+>
+> _Independent-review and Evidentiary Responsibility wording was reconciled from a later source, SHA-256 prefix `db391477c0c05eec` (provenance only; nothing reads it)._
 
 ## 1. External boundary
 
@@ -46,7 +48,7 @@ A Bellman Backup can be a purely semantic exchange: find the best-supported achi
 
 ## 4. Autonomy and authority
 
-Semantic Engineering may operate without the owner's moment-to-moment participation **within the owner's values, authorization and real limits**. The owner keeps consequential judgments and final acceptance. Autonomy never permits changing the owner's values or waiving safety, permission, feasibility or spending limits. A deterministic process may run unattended inside an accountable operation; it may not become a free-standing actor.
+Semantic Engineering may operate without the owner's moment-to-moment participation **within the owner's values, authorization and real limits**. The owner keeps consequential judgments and final acceptance. Reviewing work against the owner's original intent, before it is built and before it is integrated, belongs to Semantic Engineering; a qualified independent reviewer may do it within granted authority, and it is a responsibility inside this boundary, not another layer. Showing the owner that the result is what they asked for is a system output owed to them. Autonomy never permits changing the owner's values or waiving safety, permission, feasibility or spending limits. A deterministic process may run unattended inside an accountable operation; it may not become a free-standing actor.
 
 **Continuity of work.** Replacing or restarting the participating session is compatible with this autonomy. Authority belongs to the work and its approved scope, not to a session's identity or survival: a new session discovers the existing work state and prior authority instead of repeating steps or being confined. Confining a whole session is justified only by genuine danger that no narrower protection can address; a specific unauthorized or unsafe operation can still be refused, and genuine checkpoints, spending, permission and verification limits remain binding. This is a statement of what the owner values, not a new layer, mechanism or permission to bypass a denial.
 

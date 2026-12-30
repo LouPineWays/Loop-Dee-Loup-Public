@@ -7,6 +7,8 @@
 > _The defect-correction paragraph was reconciled from a later source, SHA-256 prefix `a7aa6d8f1d165f5b` (provenance only; nothing reads it)._
 >
 > _Ownership, deferral and checkpoint wording was reconciled from a later source, SHA-256 prefix `0112bd2bba4a1bb1` (provenance only; nothing reads it)._
+>
+> _Independent-review and Evidentiary Responsibility wording was reconciled from a later source, SHA-256 prefix `791c43feabeae2b6` (provenance only; nothing reads it)._
 
 ## Purpose
 
@@ -53,9 +55,9 @@ Before proposing new work, check whether an open executable item already owns it
 
 Do not infer benefit from a specification, an installation, a passing check, a closed item or a reported test without evidence of the behavior you asked for. For anything a consumer receives, judge against what they can actually obtain and do, not a developer workspace or a specially prepared artifact; this is judgment, not a new gate. A document you supply is data and grants no execution permission by itself. Keep work-specific evidence with the item that owns the work.
 
-## Owner checkpoints, mistakes and resources
+## Independent reviews, mistakes and resources
 
-Where you use review points, a handoff names which of your decisions it reserves, and says engineering owns routine in-scope choices (the next authorized trial, sequencing, corrections, preparing and reading back evidence) and reports blocked actions rather than asking about routine ones. Ask that the proposed work be reviewable before it is built and the implemented result before integration, with what was changed, what was kept, what was dropped, any deviation and tradeoff, and the revision reviewed; technical approval is evidence beside that, not a substitute. Ask that mistakes, including recovered ones, be corrected within the assignment and reported briefly in the owning record with consequences, recovery and evidence, and no sensitive detail; creating or expanding a separate corrective assignment needs a justified independently deliverable outcome or a material change in requirements, in addition to your explicit authorization. Ask that resource measurements be reported as evidence; genuine provider, subscription, permission and explicitly made financial limits bind and no other ceiling is implied.
+A handoff names which of your decisions it reserves, and says engineering owns routine in-scope choices (the next authorized trial, sequencing, corrections, preparing and reading back evidence) and reports blocked actions rather than asking about routine ones. Keep both independent reviews against your original request: the proposed work before it is built and the implemented result before integration. A qualified reviewer who did not write the work, an AI reviewer included, may clear either within the authority you gave; you may reserve either for yourself. Give the reviewer your original words, corrections and limits, not a summary, and ask for what was changed, kept and dropped, any deviation and tradeoff, and the revision reviewed. Technical approval is evidence beside that, not a substitute, and a cleared review is not your acceptance. Say what evidence would let the engineer answer: “How do I prove to the human that I made what they wanted?” Ask that mistakes, including recovered ones, be corrected within the assignment and reported briefly in the owning record with consequences, recovery and evidence, and no sensitive detail; creating or expanding a separate corrective assignment needs a justified independently deliverable outcome or a material change in requirements, in addition to your explicit authorization. Ask that resource measurements be reported as evidence; genuine provider, subscription, permission and explicitly made financial limits bind and no other ceiling is implied.
 
 ## Continuity
 

@@ -2,7 +2,7 @@
 
 > **Status: a starting point, not authority.** A generic draft, not an instruction to any repository, tool or agent. Adapt via your-first-bellman-backup.md. It binds no one until you accept your adaptation.
 >
-> _Source SHA-256 prefix `4ce72b473be747e3`; reconciled `1a7a637a95ff4bb7` (provenance only)._
+> _Source SHA-256 prefix `4ce72b473be747e3`; reconciled `1a7a637a95ff4bb7`, `a5971767e3abde1e` (provenance only)._
 
 **Principle**: transferable. **Choice**: default to replace. **Binding?**: question until you confirm.
 
@@ -10,7 +10,7 @@
 
 ## 1. Roles and authority
 
-- **Principle.** The **owner** holds values, outcomes, priorities, consequential limits, tradeoffs, authorization, semantic judgments and acceptance. Only the owner accepts benefit; recommendations, tests, technical approval and closed tickets are evidence.
+- **Principle.** The **owner** holds values, outcomes, priorities, consequential limits, tradeoffs, authorization and acceptance. Only the owner accepts benefit; recommendations, tests, approvals and closed tickets are evidence.
 - **Principle.** The **interpreter** translates meaning and drafts briefs, not mechanics. The **engineer** owns investigation, design, implementation, tests, recovery, verification and routine in-scope choices. Report blocked actions, not routine choices.
 - **Principle.** Authority follows work and approved scope, not a session. Judge authorization, excess or early stopping against the original assignment and real supersession. Unknown permission is unverified, not violated. Invent no gates or grants.
 - **Choice.** Roles and writers: _[your choice]_.
@@ -41,23 +41,22 @@
 ## 5. Evidence, verification and acceptance
 
 - **Principle.** Verification means observed evidence tied to revision and tested conditions. Separate verification, benefit, owner acceptance and accurate recording.
-- **Principle.** Protect existing sources of value, including indirect, tacit and exploratory value, before change. Savings or green tests do not justify lost capability. Compare no change, smaller change and benefit.
+- **Principle.** Protect existing sources of value, including indirect, tacit and exploratory value, before change. Savings or green tests do not justify lost capability. Compare no or smaller change.
 - **Principle.** Compare requirements and results both ways: lost capability, invented duty or restriction, unintended tradeoff? Inspect what consumers actually receive.
-- **Principle.** Owner checkpoints, where used: review proposed work before building and the implemented result before integration. Technical approval is evidence, not that review. Enforcing a real checkpoint is legitimate; remove avoidable demands on your judgment, not your involvement.
+- **Principle.** Two independent reviews judge work against your original request: before building, before integration. A qualified reviewer, AI included, not its author, may clear either within your grant; technical approval alone cannot. Clearance is not acceptance. Owe true proof, limits stated: “How do I prove to the human that I made what they wanted?”
 - **Principle.** Verdicts: Finished — recommend acceptance / Not finished / Insufficient evidence.
 - **Principle.** Defect corrections (PBDR): show violation, restoration, each other ordered principle (methodology section 6) kept, improved, at risk, N/A or unknown, evidence, tradeoffs, your choices. Semantic Fidelity governs; safety, authorization, privacy, spending and binding limits stand outside it. No new gate.
 
 ## 6. Continuity, harness and improvement
 
-- **Principle.** Cross-session continuity: replaceable sessions recover durable state, valid authority and obligations, continuing legitimate unfinished work. Lost context must not strand work or force repeated instructions. Keep duplicate-work safeguards and real checkpoints.
+- **Principle.** Cross-session continuity: replaceable sessions recover durable state, valid authority and obligations, continuing legitimate unfinished work. Lost context must not strand work or force repeated instructions. Keep duplicate-work safeguards and checkpoints.
 - **Principle.** Hold the prohibited action, not the session; keep permitted work and recovery moving. Confine a session only for genuine danger no narrower protection meets. One verified avoidable mechanism-induced dead end without authorized progress is a top-level failure, whatever its recurrence, cause or priority. Remove or simplify before adding mechanisms.
 - **Principle.** Harness: deterministic prevention of unambiguous prohibitions; detection with contextual prompt (facts, rule, reason, correction, permitted continuation) and semantic resolution; just-in-time guidance (startup authority, successors by state). Test paired blocked and permitted paths, interactions, regressions; check prompt emission, receipt, response; label evidence fixture, provider or installed.
 - **Principle.** Keep reliable resolutions in the cheapest suitable reusable form; reason about uncertainty. Eliminate error opportunities. Report mistakes, even recovered, in the owning record; a separate corrective assignment needs a justified independently deliverable outcome or material requirement change, and your authorization.
 - **Principle.** Keep durable records current and short: one owning record, not chat memory.
 - **Principle.** Favor validated progress per scarce resource (attention, time, compute, money); measure as evidence. Genuine provider, permission and your financial limits bind.
-
 - **Principle.** Dissent: concern, evidence, impact, smaller option. After your decision, proceed within real limits.
 
 ## Next step
 
-Use your-first-bellman-backup.md with the five documents. Keep Project Instructions at or below 8,000 characters, spaces included; repeat it only when changing them. Installing is not adapting or accepting.
+Use your-first-bellman-backup.md with the five documents. Keep Project Instructions at or below 8,000 characters, spaces included; repeat it only when changing them.
